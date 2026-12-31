@@ -1,0 +1,89 @@
+// Ferro Web Connectors OAuth — RFC Tests (`web.connectors.oauth`).
+namespace web.connectors.oauth;
+
+test "oauth_rfc9728_rfc8414_and_rfc8707_discovery" {
+    let canon: str = match canonical_resource_uri("https://API.Example.com:443/#frag") { .Ok(s) => s, .Err(_) => "" }
+    assert canon == "https://api.example.com"
+
+    let cands: Vec<MetadataCandidate> = match protected_resource_metadata_candidates("https://mcp.example.com/v1/api/") {
+        .Ok(v) => v,
+        .Err(_) => Vec.new(),
+    }
+    assert cands.len() == 2u64
+    assert cands[0u64].url == "https://mcp.example.com/.well-known/oauth-protected-resource/v1/api"
+    assert cands[0u64].expected_resource == "https://mcp.example.com/v1/api"
+    assert cands[1u64].url == "https://mcp.example.com/.well-known/oauth-protected-resource"
+    assert cands[1u64].expected_resource == "https://mcp.example.com"
+
+    let prm_json: str = "{\"resource\":\"https://mcp.example.com/v1/api\",\"authorization_servers\":[\"https://auth.example.com\"],\"scopes_supported\":[\"read\"]}"
+    assert match parse_protected_resource_metadata(prm_json, "https://mcp.example.com/v1/api") { .Ok(p) => p.authorization_servers.len() == 1u64, .Err(_) => false }
+    // Remote HTTPS resource cannot point to loopback http auth server
+    let bad_prm: str = "{\"resource\":\"https://mcp.example.com/v1/api\",\"authorization_servers\":[\"http://127.0.0.1:8080\"]}"
+    assert match parse_protected_resource_metadata(bad_prm, "https://mcp.example.com/v1/api") { .Err(_) => true, .Ok(_) => false }
+
+    let as_urls: Vec<str> = match auth_server_metadata_urls("https://auth.example.com/tenant1") { .Ok(v) => v, .Err(_) => Vec.new() }
+    assert as_urls.len() == 3u64
+    assert as_urls[0u64] == "https://auth.example.com/.well-known/oauth-authorization-server/tenant1"
+
+    let as_json: str = "{\"issuer\":\"https://auth.example.com\",\"authorization_endpoint\":\"https://auth.example.com/auth\",\"token_endpoint\":\"https://auth.example.com/token\",\"code_challenge_methods_supported\":[\"S256\"]}"
+    assert match parse_auth_server_metadata(as_json, "https://auth.example.com") { .Ok(m) => m.issuer == "https://auth.example.com", .Err(_) => false }
+    let no_s256: str = "{\"issuer\":\"https://auth.example.com\",\"authorization_endpoint\":\"https://auth.example.com/auth\",\"token_endpoint\":\"https://auth.example.com/token\",\"code_challenge_methods_supported\":[\"plain\"]}"
+    assert match parse_auth_server_metadata(no_s256, "https://auth.example.com") { .Err(_) => true, .Ok(_) => false }
+}
+
+test "oauth_dcr_pkce_callback_csrf_and_loopback_csp" {
+    assert match select_client_registration_mode(false, true, true, "https://a.test/reg", true) { .Cimd => true, _ => false }
+    assert match select_client_registration_mode(false, false, false, "https://a.test/reg", true) { .Dcr => true, _ => false }
+    let dcr_req: str = encode_dcr_request("Ferro Web", "http://127.0.0.1:4444/oauth/callback", ApplicationType.Native)
+    assert dcr_req.contains("\"application_type\":\"native\"")
+    assert match parse_dcr_response("{\"client_id\":\"cid_123\"}") { .Ok(r) => r.client_id == "cid_123", .Err(_) => false }
+
+    let entropy: [u8; 32] = [7u8; 32]
+    let pkce: PkcePair = pkce_from_entropy(entropy)
+    assert pkce.verifier.len() == 43u64
+    assert pkce.challenge.len() == 43u64
+    assert pkce.method == "S256"
+
+    let auth_url: str = match build_authorization_url("https://auth.example.com/auth", "cid_1", "http://127.0.0.1:5000/oauth/callback", pkce.challenge, "st_ok", "https://api.example.com", "read") { .Ok(u) => u, .Err(_) => "" }
+    assert auth_url.contains("code_challenge_method=S256")
+    assert !auth_url.contains("prompt=consent")
+
+    // Callback CSRF, duplicate param, and RFC 9207 issuer checks
+    assert match validate_callback("code=abc&state=st_ok&iss=https://auth.example.com", "st_ok", "https://auth.example.com", true) { .Ok(c) => c.code == "abc", .Err(_) => false }
+    assert match validate_callback("code=abc&state=WRONG&iss=https://auth.example.com", "st_ok", "https://auth.example.com", true) { .Err(_) => true, .Ok(_) => false }
+    assert match validate_callback("code=abc&code=def&state=st_ok", "st_ok", "https://auth.example.com", false) { .Err(_) => true, .Ok(_) => false }
+    assert match validate_callback("code=abc&state=st_ok&iss=https://evil.test", "st_ok", "https://auth.example.com", true) { .Err(_) => true, .Ok(_) => false }
+
+    // Loopback single-use & CSP header
+    let sess: LoopbackSession = LoopbackSession.new(54321u16)
+    assert match sess.consume_once() { .Ok(_) => true, .Err(_) => false }
+    assert match sess.consume_once() { .Err(_) => true, .Ok(_) => false }
+    let http_resp: str = render_loopback_http_response("200 OK", "Connected", "<script>alert(1)</script>")
+    assert http_resp.contains("Content-Security-Policy:")
+    assert http_resp.contains("&lt;script&gt;")
+    assert !http_resp.contains("<script>")
+}
+
+test "oauth_device_flow_workload_identity_and_token_policy" {
+    let dev_json: str = "{\"device_code\":\"dc_1\",\"user_code\":\"ABCD-1234\",\"verification_uri\":\"https://github.com/login/device\",\"expires_in\":900,\"interval\":5}"
+    assert match parse_device_auth_response(dev_json) { .Ok(r) => r.user_code == "ABCD-1234", .Err(_) => false }
+    assert match classify_device_poll_error("authorization_pending") { .Pending => true, _ => false }
+    assert match classify_device_poll_error("slow_down") { .SlowDown => true, _ => false }
+    assert match classify_device_poll_error("expired_token") { .Expired => true, _ => false }
+
+    let wi: WorkloadIdentityRequest = WorkloadIdentityRequest {
+        issuer: "https://token.actions.githubusercontent.com",
+        subject: "repo:Helms-AI/ferro-web:ref:refs/heads/main",
+        audience: "https://api.example.com",
+        assertion_jwt: "hdr.payload.sig",
+        expires_at_secs: 2000u64,
+    }
+    assert match validate_workload_identity(wi, "https://api.example.com", 1000u64) { .Ok(_) => true, .Err(_) => false }
+    assert match validate_workload_identity(wi, "https://other.test", 1000u64) { .Err(_) => true, .Ok(_) => false }
+    assert match validate_workload_identity(wi, "https://api.example.com", 2500u64) { .Err(_) => true, .Ok(_) => false }
+
+    // 30s refresh-ahead, never refresh while closing
+    assert match token_action(true, 1025u64, 1000u64, 30u64, false) { .Refresh => true, _ => false }
+    assert match token_action(true, 1025u64, 1000u64, 30u64, true) { .UseCached => true, _ => false }
+    assert match token_action(false, 0u64, 1000u64, 30u64, true) { .Reauthorize => true, _ => false }
+}

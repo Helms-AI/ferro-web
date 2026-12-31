@@ -1,0 +1,155 @@
+// Ferro Web Connectors — Core Package Tests (`web.connectors`).
+namespace web.connectors;
+
+test "zeroizing_buffer_scrubs_and_hides_value" {
+    let buf: ZeroizingBuffer = ZeroizingBuffer.from_str("sk-test-secret-0001")
+    assert !buf.is_empty()
+    assert buf.len() == 19u64
+    assert !buf.is_zeroed()
+    assert buf.redacted_label() == "<redacted>"
+    buf.zeroize()
+    assert buf.wiped
+    assert buf.is_zeroed()
+    assert buf.expose_str() == ""
+    assert buf.redacted_label() == "<wiped>"
+}
+
+test "secret_redaction_and_duplicate_json_key_detection" {
+    let dirty: str = "Authorization: Bearer tok_xyz https://user:pass99@api.example.com/v1 sk-ant-1 ghp_abc123 figd_tok xoxb-42 AKIAIOSFODNN7EXAMPLE access_token=a1 refresh_token=r2 client_secret=c3"
+    let clean: str = redact_secrets(dirty)
+    assert !clean.contains("tok_xyz")
+    assert !clean.contains("pass99")
+    assert !clean.contains("sk-ant-1")
+    assert !clean.contains("ghp_abc123")
+    assert !clean.contains("figd_tok")
+    assert !clean.contains("xoxb-42")
+    assert !clean.contains("AKIAIOSFODNN7EXAMPLE")
+    assert !clean.contains("access_token=a1")
+    assert !clean.contains("refresh_token=r2")
+    assert !clean.contains("client_secret=c3")
+    assert clean.contains("[REDACTED]")
+
+    assert json_has_duplicate_top_key("{\"issuer\":\"https://a.test\",\"issuer\":\"https://b.test\"}")
+    assert !json_has_duplicate_top_key("{\"issuer\":\"https://a.test\",\"nested\":{\"issuer\":\"https://b.test\"}}")
+}
+
+test "four_layer_registry_precedence_and_mdm_policy_lock" {
+    let mdm_json: str = "{\"providers\":[{\"id\":\"dropbox\",\"display_name\":\"Dropbox\",\"blocked_by_policy\":true},{\"id\":\"figma\",\"display_name\":\"Figma MDM\",\"issuer\":\"https://mdm.example.com\"}]}"
+    let off_json: str = "{\"providers\":[{\"id\":\"dropbox\",\"display_name\":\"Dropbox Official\",\"blocked_by_policy\":false},{\"id\":\"figma\",\"display_name\":\"Figma Official\",\"issuer\":\"https://www.figma.com\"}]}"
+    let usr_json: str = "{\"providers\":[{\"id\":\"figma\",\"display_name\":\"Figma User\",\"issuer\":\"https://user.figma.com\"},{\"id\":\"custom-api\",\"display_name\":\"Custom API\",\"auth_kind\":\"oauth_pkce\"}]}"
+    let prj_json: str = "{\"providers\":[{\"id\":\"dropbox\",\"display_name\":\"Dropbox Project\",\"blocked_by_policy\":false},{\"id\":\"custom-api\",\"display_name\":\"Custom Project\",\"issuer\":\"https://proj.example.com\"}]}"
+
+    let merged: Vec<ProviderSpec> = merge_catalog_layers(
+        parse_providers_json(mdm_json, RegistryLayer.EnterpriseMdm),
+        parse_providers_json(off_json, RegistryLayer.SignedOfficialCatalog),
+        parse_providers_json(usr_json, RegistryLayer.UserCustom),
+        parse_providers_json(prj_json, RegistryLayer.ProjectOverride),
+    )
+    assert merged.len() == 3u64
+    // MDM block cannot be lifted by official/user/project layers
+    assert merged[0u64].id == "dropbox"
+    assert merged[0u64].blocked_by_policy
+    // User overrides official for allowed provider
+    assert merged[1u64].id == "figma"
+    assert merged[1u64].display_name == "Figma User"
+    assert merged[1u64].source_layer == 3u8
+    // Project overrides user
+    assert merged[2u64].id == "custom-api"
+    assert merged[2u64].display_name == "Custom Project"
+    assert merged[2u64].source_layer == 4u8
+}
+
+test "ed25519_envelope_fails_closed_by_default" {
+    let verifier: FailClosedEd25519Verifier = FailClosedEd25519Verifier.new()
+    let unsigned_env: Ed25519CatalogEnvelope = Ed25519CatalogEnvelope {
+        payload_json: "{\"providers\":[]}",
+        key_id: "",
+        signature_hex: "",
+        signature_status: "unsigned_dev_baseline",
+    }
+    let denied: bool = match verify_catalog_envelope(unsigned_env, verifier, false) { .Err(_) => true, .Ok(_) => false }
+    assert denied
+    let dev_ok: bool = match verify_catalog_envelope(unsigned_env, verifier, true) { .Ok(_) => true, .Err(_) => false }
+    assert dev_ok
+    let forged: Ed25519CatalogEnvelope = Ed25519CatalogEnvelope {
+        payload_json: "{\"providers\":[]}",
+        key_id: "key-1",
+        signature_hex: "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        signature_status: "signed",
+    }
+    let forged_rejected: bool = match verify_catalog_envelope(forged, verifier, false) { .Err(_) => true, .Ok(_) => false }
+    assert forged_rejected
+}
+
+test "accounts_multi_account_default_journals_dlq_and_refresh_lock" {
+    let store: AccountStore = AccountStore.new()
+    let h_work: str = match store.add_account("figma", "work", "oauth_pkce", true, 100u64) {
+        .Ok(h) => h.value,
+        .Err(_) => "",
+    }
+    let h_pers: str = match store.add_account("figma", "personal", "oauth_pkce", false, 101u64) {
+        .Ok(h) => h.value,
+        .Err(_) => "",
+    }
+    assert h_work.len() > 0u64 && h_pers.len() > 0u64 && h_work != h_pers
+    assert store.accounts[0u64].is_default
+    assert !store.accounts[1u64].is_default
+    assert store.set_default(h_pers)
+    assert !store.accounts[0u64].is_default
+    assert store.accounts[1u64].is_default
+
+    let secret_rejected: bool = match store.add_account("figma", "bad", "sk-leak-99", false, 102u64) {
+        .Err(_) => true,
+        .Ok(_) => false,
+    }
+    assert secret_rejected
+
+    let grants: GrantStore = GrantStore.new()
+    grants.record_grant(GrantRecord { app_id: "ferro-designer", account_handle_id: h_pers, provider_id: "figma", scopes_csv: "file_content:read", granted_at_secs: 103u64 })
+    assert grants.to_json().contains("ferro-designer")
+
+    let events: EventJournal = EventJournal.new()
+    events.emit("connected", "figma", h_pers, "Bearer secret_should_redact")
+    assert !events.to_jsonl().contains("secret_should_redact")
+
+    let audit: AuditJournal = AuditJournal.new()
+    audit.append("refresh", "access_token=abc_secret")
+    assert audit.len() == 1u64 && !audit.to_jsonl().contains("abc_secret")
+
+    let dlq: DeadLetterSink = DeadLetterSink.new()
+    dlq.enqueue("op-1", h_pers, "timeout ghp_secret")
+    assert dlq.len() == 1u64
+    assert !dlq.items[0u64].reason.contains("ghp_secret")
+    assert dlq.retry_all() == 1u64 && dlq.len() == 0u64
+
+    let coord: RefreshLockCoordinator = RefreshLockCoordinator.new("/tmp/refresh.lock")
+    assert match coord.coordinate_refresh(h_pers, 0u64, "") { .Rotated => true, _ => false }
+    assert match coord.coordinate_refresh(h_pers, 0u64, "") { .ReusedInFlight => true, _ => false }
+    assert coord.rotation_calls == 1u64
+    assert match coord.coordinate_refresh(h_pers, 1u64, "invalid_grant") { .TrippedInvalidGrant => true, _ => false }
+    assert match coord.coordinate_refresh(h_pers, 1u64, "") { .BlockedCircuitOpen => true, _ => false }
+    coord.reset_circuit(h_pers)
+    assert !coord.is_circuit_open(h_pers)
+}
+
+test "broker_idle_timer_tck_and_cli_surface" {
+    let timer: BrokerIdleTracker = BrokerIdleTracker.new(300u64, 1000u64)
+    assert !timer.should_exit(1299u64)
+    assert timer.should_exit(1300u64)
+    timer.touch(1250u64)
+    assert !timer.should_exit(1300u64)
+
+    let all_json: str = run_all_tcks_json()
+    assert all_json.contains("\"all_passed\":true")
+    assert all_json.contains("\"runtimes_verified\":2")
+    assert all_json.contains("\"checks_failed\":0")
+
+    let policy_off: ProcessPolicy = ProcessPolicy.safe_default()
+    assert match dispatch_cli_command("connect", "figma", "work", "", "/tmp/none", "catalog/providers.json", "", policy_off) { .Err(_) => true, .Ok(_) => false }
+    assert match dispatch_cli_command("call", "", "", "acct_1", "/tmp/none", "catalog/providers.json", "", policy_off) { .Err(_) => true, .Ok(_) => false }
+    let policy_on: ProcessPolicy = ProcessPolicy { read_only_default: false, allow_connector_network: true }
+    assert match dispatch_cli_command("connect", "figma", "work", "", "/tmp/none", "catalog/providers.json", "", policy_on) { .Ok(s) => s.contains("\"ok\":true"), .Err(_) => false }
+    assert match dispatch_cli_command("token", "", "", "acct_figma_work_1", "/tmp/none", "catalog/providers.json", "", policy_off) { .Ok(s) => s.contains("\"token_redacted\":true"), .Err(_) => false }
+    assert match dispatch_cli_command("mcp", "", "", "", "/tmp/none", "catalog/providers.json", "", policy_off) { .Ok(s) => s.contains("connectors_call"), .Err(_) => false }
+    assert match dispatch_cli_command("list", "", "", "", "/tmp/none", "catalog/providers.json", "", policy_off) { .Ok(s) => s.contains("\"id\":\"mobbin\"") && s.contains("\"id\":\"s3\""), .Err(_) => false }
+}

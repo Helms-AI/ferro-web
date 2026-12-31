@@ -1,0 +1,488 @@
+// Ferro Web Connectors — JSON Codec, Crypto Helpers, ZeroizingBuffer, Opaque Handles & Secret Redaction.
+namespace web.connectors;
+
+@noinline
+pub fn digest32_to_hex(d: [u8; 32]) -> str {
+    let lut: str = "0123456789abcdef"
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < 32u64 {
+        let b: u8 = d[i]
+        out.push_byte(lut.byte((b >> 4u8).to_u64()))
+        out.push_byte(lut.byte((b & 15u8).to_u64()))
+        i = i + 1u64
+    }
+    out
+}
+
+@noinline
+pub fn sha256_hex(s: str) -> str {
+    let bs: Bytes = std.bytes.from_str(s)
+    let d: [u8; 32] = std.hash.sha256(bs.view_of())
+    digest32_to_hex(d)
+}
+
+@noinline
+pub fn ct_eq_str(a: str, b: str) -> bool {
+    let la: u64 = a.len()
+    let lb: u64 = b.len()
+    let diff: u64 = la ^ lb
+    let min_len: u64 = if la < lb { la } else { lb }
+    let i: u64 = 0u64
+    while i < min_len {
+        diff = diff | (a.byte(i).to_u64() ^ b.byte(i).to_u64())
+        i = i + 1u64
+    }
+    diff == 0u64
+}
+
+priv fn b64url_char(idx: u8) -> u8 {
+    if idx < 26u8 { return 65u8 + idx }
+    if idx < 52u8 { return 71u8 + idx }
+    if idx < 62u8 { return idx - 4u8 }
+    if idx == 62u8 { return 45u8 }
+    95u8
+}
+
+@noinline
+pub fn base64url_encode_32(src: [u8; 32]) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i + 3u64 <= 32u64 {
+        let v: u64 = (src[i].to_u64() << 16u64) | (src[i + 1u64].to_u64() << 8u64) | src[i + 2u64].to_u64()
+        out.push_byte(b64url_char(((v >> 18u64) & 63u64).to_u8()))
+        out.push_byte(b64url_char(((v >> 12u64) & 63u64).to_u8()))
+        out.push_byte(b64url_char(((v >> 6u64) & 63u64).to_u8()))
+        out.push_byte(b64url_char((v & 63u64).to_u8()))
+        i = i + 3u64
+    }
+    // 32 % 3 == 2
+    let v: u64 = (src[30u64].to_u64() << 8u64) | src[31u64].to_u64()
+    out.push_byte(b64url_char(((v >> 10u64) & 63u64).to_u8()))
+    out.push_byte(b64url_char(((v >> 4u64) & 63u64).to_u8()))
+    out.push_byte(b64url_char(((v << 2u64) & 63u64).to_u8()))
+    out
+}
+
+@noinline
+pub fn percent_encode_component(s: str) -> str {
+    let lut: str = "0123456789ABCDEF"
+    let out: str = ""
+    let i: u64 = 0u64
+    let n: u64 = s.len()
+    while i < n {
+        let b: u8 = s.byte(i)
+        let ok: bool = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+            || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 46u8 || b == 95u8 || b == 126u8
+        if ok {
+            out.push_byte(b)
+        } else {
+            out.push_byte(37u8)
+            out.push_byte(lut.byte((b >> 4u8).to_u64()))
+            out.push_byte(lut.byte((b & 15u8).to_u64()))
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+@noinline
+pub fn push_json_esc(mut out: str, s: str) {
+    let i: u64 = 0u64
+    let n: u64 = s.len()
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b == 34u8 { out.push("\\\"") }
+        else if b == 92u8 { out.push("\\\\") }
+        else if b == 10u8 { out.push("\\n") }
+        else if b == 13u8 { out.push("\\r") }
+        else if b == 9u8 { out.push("\\t") }
+        else { out.push_byte(b) }
+        i = i + 1u64
+    }
+}
+
+pub fn json_escape(s: str) -> str {
+    let out: str = ""
+    push_json_esc(mut out, s)
+    out
+}
+
+@noinline
+pub fn json_extract_str(json: str, field: str) -> str {
+    let key: str = "\""
+    key.push(field)
+    key.push("\":")
+    let pos: u64 = json.find(key)
+    let n: u64 = json.len()
+    if pos >= n { return "" }
+    let p: u64 = pos + key.len()
+    while p < n && (json.byte(p) == 32u8 || json.byte(p) == 9u8 || json.byte(p) == 10u8 || json.byte(p) == 13u8) { p = p + 1u64 }
+    if p >= n || json.byte(p) != 34u8 { return "" }
+    p = p + 1u64
+    let out: str = ""
+    while p < n && json.byte(p) != 34u8 {
+        if json.byte(p) == 92u8 && p + 1u64 < n {
+            p = p + 1u64
+            let nx: u8 = json.byte(p)
+            if nx == 110u8 { out.push_byte(10u8) }
+            else if nx == 114u8 { out.push_byte(13u8) }
+            else if nx == 116u8 { out.push_byte(9u8) }
+            else { out.push_byte(nx) }
+        } else {
+            out.push_byte(json.byte(p))
+        }
+        p = p + 1u64
+    }
+    out
+}
+
+@noinline
+pub fn json_extract_bool(json: str, field: str, fallback: bool) -> bool {
+    let key: str = "\""
+    key.push(field)
+    key.push("\":")
+    let pos: u64 = json.find(key)
+    let n: u64 = json.len()
+    if pos >= n { return fallback }
+    let p: u64 = pos + key.len()
+    while p < n && (json.byte(p) == 32u8 || json.byte(p) == 9u8 || json.byte(p) == 10u8 || json.byte(p) == 13u8) { p = p + 1u64 }
+    if p + 4u64 <= n && json.byte(p) == 116u8 && json.byte(p + 1u64) == 114u8 && json.byte(p + 2u64) == 117u8 && json.byte(p + 3u64) == 101u8 { return true }
+    if p + 5u64 <= n && json.byte(p) == 102u8 && json.byte(p + 1u64) == 97u8 && json.byte(p + 2u64) == 108u8 && json.byte(p + 3u64) == 115u8 && json.byte(p + 4u64) == 101u8 { return false }
+    fallback
+}
+
+@noinline
+pub fn json_extract_u64(json: str, field: str, fallback: u64) -> u64 {
+    let key: str = "\""
+    key.push(field)
+    key.push("\":")
+    let pos: u64 = json.find(key)
+    let n: u64 = json.len()
+    if pos >= n { return fallback }
+    let p: u64 = pos + key.len()
+    while p < n && (json.byte(p) == 32u8 || json.byte(p) == 9u8 || json.byte(p) == 10u8 || json.byte(p) == 13u8) { p = p + 1u64 }
+    if p >= n || json.byte(p) < 48u8 || json.byte(p) > 57u8 { return fallback }
+    let acc: u64 = 0u64
+    while p < n && json.byte(p) >= 48u8 && json.byte(p) <= 57u8 {
+        acc = acc * 10u64 + (json.byte(p) - 48u8).to_u64()
+        p = p + 1u64
+    }
+    acc
+}
+
+@noinline
+pub fn json_extract_str_array(json: str, field: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let key: str = "\""
+    key.push(field)
+    key.push("\":")
+    let pos: u64 = json.find(key)
+    let n: u64 = json.len()
+    if pos >= n { return out }
+    let p: u64 = pos + key.len()
+    while p < n && (json.byte(p) == 32u8 || json.byte(p) == 9u8 || json.byte(p) == 10u8 || json.byte(p) == 13u8) { p = p + 1u64 }
+    if p >= n || json.byte(p) != 91u8 { return out }
+    p = p + 1u64
+    while p < n && json.byte(p) != 93u8 {
+        if json.byte(p) == 34u8 {
+            p = p + 1u64
+            let item: str = ""
+            while p < n && json.byte(p) != 34u8 {
+                if json.byte(p) == 92u8 && p + 1u64 < n { p = p + 1u64 }
+                item.push_byte(json.byte(p))
+                p = p + 1u64
+            }
+            out.push(item)
+            if p < n { p = p + 1u64 }
+        } else {
+            p = p + 1u64
+        }
+    }
+    out
+}
+
+@noinline
+pub fn json_has_duplicate_top_key(json: str) -> bool {
+    let seen: Vec<str> = Vec.new()
+    let n: u64 = json.len()
+    let i: u64 = 0u64
+    let depth: u64 = 0u64
+    let expect_key: bool = false
+    while i < n {
+        let b: u8 = json.byte(i)
+        if b == 123u8 {
+            depth = depth + 1u64
+            if depth == 1u64 { expect_key = true }
+            i = i + 1u64
+        } else if b == 125u8 {
+            if depth > 0u64 { depth = depth - 1u64 }
+            i = i + 1u64
+        } else if b == 91u8 {
+            depth = depth + 1u64
+            i = i + 1u64
+        } else if b == 93u8 {
+            if depth > 0u64 { depth = depth - 1u64 }
+            i = i + 1u64
+        } else if b == 44u8 {
+            if depth == 1u64 { expect_key = true }
+            i = i + 1u64
+        } else if b == 34u8 {
+            i = i + 1u64
+            let key: str = ""
+            while i < n && json.byte(i) != 34u8 {
+                if json.byte(i) == 92u8 && i + 1u64 < n { i = i + 1u64 }
+                key.push_byte(json.byte(i))
+                i = i + 1u64
+            }
+            if i < n { i = i + 1u64 }
+            if depth == 1u64 && expect_key {
+                let k: u64 = 0u64
+                while k < seen.len() {
+                    if seen[k] == key { return true }
+                    k = k + 1u64
+                }
+                seen.push(key)
+                expect_key = false
+            }
+        } else {
+            i = i + 1u64
+        }
+    }
+    false
+}
+
+priv fn starts_at(s: str, pos: u64, pat: str) -> bool {
+    let pl: u64 = pat.len()
+    if pos + pl > s.len() { return false }
+    let j: u64 = 0u64
+    while j < pl {
+        if s.byte(pos + j) != pat.byte(j) { return false }
+        j = j + 1u64
+    }
+    true
+}
+
+priv fn is_secret_delim(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+        || b == 34u8 || b == 39u8 || b == 44u8 || b == 59u8
+        || b == 38u8 || b == 125u8 || b == 93u8 || b == 41u8
+}
+
+priv fn has_unredacted_after(s: str, prefix: str) -> bool {
+    let n: u64 = s.len()
+    let pl: u64 = prefix.len()
+    let i: u64 = 0u64
+    while i + pl <= n {
+        if starts_at(s, i, prefix) {
+            if !starts_at(s, i + pl, "[REDACTED]") {
+                return true
+            }
+            i = i + pl + 10u64
+        } else {
+            i = i + 1u64
+        }
+    }
+    false
+}
+
+@noinline
+pub fn looks_like_secret(s: str) -> bool {
+    has_unredacted_after(s, "Bearer ") || has_unredacted_after(s, "Basic ")
+        || has_unredacted_after(s, "access_token=") || has_unredacted_after(s, "refresh_token=")
+        || has_unredacted_after(s, "client_secret=") || has_unredacted_after(s, "oauth_token=")
+        || has_unredacted_after(s, "api_key=")
+        || s.contains("sk-") || s.contains("ghp_") || s.contains("gho_")
+        || s.contains("ghu_") || s.contains("ghs_") || s.contains("ghr_")
+        || s.contains("github_pat_") || s.contains("figd_")
+        || s.contains("xoxb-") || s.contains("xoxp-") || s.contains("AKIA")
+}
+
+@noinline
+pub fn redact_secrets(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    let n: u64 = s.len()
+    while i < n {
+        if starts_at(s, i, "https://") || starts_at(s, i, "http://") {
+            let scheme_end: u64 = if starts_at(s, i, "https://") { i + 8u64 } else { i + 7u64 }
+            let p: u64 = scheme_end
+            let at_pos: u64 = n
+            let colon_pos: u64 = n
+            while p < n && s.byte(p) != 47u8 && !is_secret_delim(s.byte(p)) {
+                if s.byte(p) == 58u8 && colon_pos == n { colon_pos = p }
+                if s.byte(p) == 64u8 { at_pos = p }
+                p = p + 1u64
+            }
+            if at_pos < n && colon_pos < at_pos {
+                let k: u64 = i
+                while k < scheme_end { out.push_byte(s.byte(k)); k = k + 1u64 }
+                out.push("[REDACTED]@")
+                i = at_pos + 1u64
+            } else {
+                out.push_byte(s.byte(i))
+                i = i + 1u64
+            }
+        } else if starts_at(s, i, "Bearer ") {
+            out.push("Bearer [REDACTED]")
+            i = i + 7u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "Basic ") {
+            out.push("Basic [REDACTED]")
+            i = i + 6u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "oauth_token=") {
+            out.push("oauth_token=[REDACTED]")
+            i = i + 12u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "access_token=") {
+            out.push("access_token=[REDACTED]")
+            i = i + 13u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "refresh_token=") {
+            out.push("refresh_token=[REDACTED]")
+            i = i + 14u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "api_key=") {
+            out.push("api_key=[REDACTED]")
+            i = i + 8u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "client_secret=") {
+            out.push("client_secret=[REDACTED]")
+            i = i + 14u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else if starts_at(s, i, "sk-") || starts_at(s, i, "ghp_") || starts_at(s, i, "gho_")
+            || starts_at(s, i, "ghu_") || starts_at(s, i, "ghs_") || starts_at(s, i, "ghr_")
+            || starts_at(s, i, "github_pat_") || starts_at(s, i, "figd_")
+            || starts_at(s, i, "xoxb-") || starts_at(s, i, "xoxp-") || starts_at(s, i, "AKIA") {
+            out.push("[REDACTED]")
+            i = i + 3u64
+            while i < n && !is_secret_delim(s.byte(i)) { i = i + 1u64 }
+        } else {
+            out.push_byte(s.byte(i))
+            i = i + 1u64
+        }
+    }
+    out
+}
+
+// Memory-safe secret buffer that explicitly zeroes every byte before release.
+pub struct ZeroizingBuffer {
+    priv buf: Vec<u8>,
+    pub wiped: bool,
+}
+
+pub fn ZeroizingBuffer.from_str(secret: str) -> ZeroizingBuffer {
+    let data: Vec<u8> = Vec.new()
+    let i: u64 = 0u64
+    let n: u64 = secret.len()
+    while i < n {
+        data.push(secret.byte(i))
+        i = i + 1u64
+    }
+    ZeroizingBuffer { buf: data, wiped: false }
+}
+
+impl ZeroizingBuffer {
+    pub fn len(self) -> u64 {
+        self.buf.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.buf.len() == 0u64
+    }
+
+    pub fn is_zeroed(self) -> bool {
+        let i: u64 = 0u64
+        while i < self.buf.len() {
+            if self.buf[i] != 0u8 { return false }
+            i = i + 1u64
+        }
+        true
+    }
+
+    pub fn zeroize(mut self) {
+        let i: u64 = 0u64
+        while i < self.buf.len() {
+            self.buf[i] = 0u8
+            i = i + 1u64
+        }
+        self.wiped = true
+    }
+
+    pub fn expose_str(self) -> str {
+        if self.wiped { return "" }
+        let out: str = ""
+        let i: u64 = 0u64
+        while i < self.buf.len() {
+            out.push_byte(self.buf[i])
+            i = i + 1u64
+        }
+        out
+    }
+
+    pub fn redacted_label(self) -> str {
+        if self.wiped { return "<wiped>" }
+        "<redacted>"
+    }
+}
+
+// Opaque handle referencing an account without ever carrying raw token material.
+@derive(Eq)
+pub struct AccountHandleId {
+    pub value: str,
+}
+
+pub fn AccountHandleId.new(provider_id: str, label: str, seq: u64) -> Result<AccountHandleId, str> {
+    let p: str = provider_id.trim()
+    let l: str = label.trim()
+    if p.len() == 0u64 || l.len() == 0u64 {
+        return Result<AccountHandleId, str>.Err("provider_id and label must be non-empty")
+    }
+    if looks_like_secret(p) || looks_like_secret(l) {
+        return Result<AccountHandleId, str>.Err("account handle inputs must not contain secrets")
+    }
+    let id: str = "acct_${p}_${l}_"
+    id.push_u64(seq)
+    Result<AccountHandleId, str>.Ok(AccountHandleId { value: id })
+}
+
+@derive(Copy)
+pub struct CorrelationId {
+    pub value: u64,
+}
+
+pub struct Envelope {
+    pub corr_id: CorrelationId,
+    pub operation: str,
+    pub payload_json: str,
+    pub digest_hex: str,
+    pub ts_ns: u64,
+}
+
+@noinline
+priv fn envelope_canonical(corr: CorrelationId, op: str, payload: str) -> str {
+    let c: str = ""
+    c.push_u64(corr.value)
+    c.push("|")
+    c.push(op)
+    c.push("|")
+    c.push(payload)
+    c
+}
+
+pub fn seal_envelope(corr: CorrelationId, operation: str, payload_json: str) -> Envelope {
+    let dig: str = sha256_hex(envelope_canonical(corr, operation, payload_json))
+    Envelope {
+        corr_id: corr,
+        operation: operation,
+        payload_json: payload_json,
+        digest_hex: dig,
+        ts_ns: std.perf.now_ns(),
+    }
+}
+
+pub fn verify_envelope_digest(env: Envelope) -> bool {
+    let actual: str = sha256_hex(envelope_canonical(env.corr_id, env.operation, env.payload_json))
+    ct_eq_str(actual, env.digest_hex)
+}

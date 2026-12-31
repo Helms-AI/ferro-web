@@ -1,0 +1,11 @@
+/// `web.connectors.mcp`: MCP bridge auth & resource discovery strategy
+/// (`@ferro/web-connectors-mcp@1`).
+Package {
+    name: "web.connectors.mcp"
+    src: "."
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "web.connectors" }
+    ]
+}

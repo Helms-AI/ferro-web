@@ -1,0 +1,27 @@
+// Ferro Web Connectors MCP — Tests (`web.connectors.mcp`).
+namespace web.connectors.mcp;
+
+test "mcp_hint_discovery_and_www_authenticate_classification" {
+    let servers: Vec<McpServerEntry> = Vec.new()
+    servers.push(McpServerEntry { server_name: "mobbin_mobbin", transport: "stdio", endpoint_or_command: "mobbin-mcp", authenticated: true })
+    servers.push(McpServerEntry { server_name: "cloudflare_cloudflare", transport: "http", endpoint_or_command: "https://mcp.cloudflare.com", authenticated: true })
+    servers.push(McpServerEntry { server_name: "Atlassian-Jira", transport: "stdio", endpoint_or_command: "jira-mcp", authenticated: true })
+
+    let mob_hints: Vec<str> = Vec.new()
+    mob_hints.push("mobbin")
+    let mob_hits: Vec<McpServerEntry> = discover_matching_mcp_servers(servers, mob_hints)
+    assert mob_hits.len() == 1u64
+    assert mob_hits[0u64].server_name == "mobbin_mobbin"
+
+    let jira_hints: Vec<str> = Vec.new()
+    jira_hints.push("jira")
+    let jira_hits: Vec<McpServerEntry> = discover_matching_mcp_servers(servers, jira_hints)
+    assert jira_hits.len() == 1u64
+
+    let ch: BearerChallengeInfo = parse_bearer_challenge("Bearer resource_metadata=\"https://mcp.example.com/.well-known/oauth-protected-resource\", scope=\"read\", error=\"insufficient_scope\"")
+    assert ch.resource_metadata == "https://mcp.example.com/.well-known/oauth-protected-resource"
+    assert ch.scope == "read"
+    assert match classify_mcp_auth_response(401u32, "") { .Unauthorized => true, _ => false }
+    assert match classify_mcp_auth_response(403u32, "Bearer error=\"insufficient_scope\"") { .InsufficientScope => true, _ => false }
+    assert match classify_mcp_auth_response(403u32, "Bearer error=\"forbidden_policy\"") { .None => true, _ => false }
+}

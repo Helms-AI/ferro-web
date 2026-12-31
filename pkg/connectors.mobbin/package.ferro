@@ -1,0 +1,10 @@
+/// `web.connectors.mobbin`: typed Mobbin reference adapter layered on `web.connectors`.
+Package {
+    name: "web.connectors.mobbin"
+    src: "."
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "web.connectors" }
+    ]
+}
