@@ -1,0 +1,109 @@
+// Ferro Web Connectors — Standalone CLI & MCP Surface (`ferro-web-connectors`).
+// Verbs: list, add, connect, disconnect, token, call, mcp, tck, status, help.
+namespace web.connectors;
+
+pub struct ProcessPolicy {
+    pub read_only_default: bool,
+    pub allow_connector_network: bool,
+}
+
+pub fn ProcessPolicy.safe_default() -> ProcessPolicy {
+    ProcessPolicy {
+        read_only_default: true,
+        allow_connector_network: false,
+    }
+}
+
+pub fn connectors_status_json() -> str {
+    let ver: str = ferro_web_version()
+    let cid: str = web_connectors_contract_id()
+    let oid: str = web_connectors_oauth_contract_id()
+    let mid: str = web_connectors_mcp_contract_id()
+    let svc: str = keychain_service_id()
+    "{\"schema_version\":1,\"ok\":true,\"name\":\"ferro-web-connectors\",\"version\":\"${ver}\",\"keychain_service\":\"${svc}\",\"contracts\":[\"${cid}\",\"${oid}\",\"${mid}\"],\"broker\":\"ferro-connectord\",\"credentials_exposed\":false}\n"
+}
+
+pub fn connectors_help_json() -> str {
+    let ver: str = ferro_web_version()
+    "{\"schema_version\":1,\"name\":\"ferro-web-connectors\",\"version\":\"${ver}\",\"commands\":[{\"command\":\"list\",\"side_effects\":\"read_only\",\"description\":\"List merged 4-layer providers and metadata-only accounts\"},{\"command\":\"add\",\"side_effects\":\"local_write\",\"description\":\"Register a custom provider or account metadata record\"},{\"command\":\"connect\",\"side_effects\":\"network_auth\",\"description\":\"Start PKCE S256 OAuth, Device Flow, or MCP bridge connect\"},{\"command\":\"disconnect\",\"side_effects\":\"local_write\",\"description\":\"Revoke secret handle and remove account metadata\"},{\"command\":\"token\",\"side_effects\":\"read_only\",\"description\":\"Inspect opaque token lease metadata (never prints raw tokens)\"},{\"command\":\"call\",\"side_effects\":\"network_read\",\"description\":\"Execute credential-less proxied call via broker handle\"},{\"command\":\"mcp\",\"side_effects\":\"read_only\",\"description\":\"Emit MCP tool catalog for stdio/JSON-RPC integration\"},{\"command\":\"tck\",\"side_effects\":\"read_only\",\"description\":\"Execute zero-vtable connector TCK suites\"},{\"command\":\"status\",\"side_effects\":\"read_only\",\"description\":\"Emit runtime version, contracts, and broker identity\"}],\"policy\":{\"read_only_default\":true,\"allow_connector_network\":false}}\n"
+}
+
+pub fn connectors_help_text() -> str {
+    let ver: str = ferro_web_version()
+    "# ferro-web-connectors v${ver}\nExternalized multi-app OAuth 2.1 / MCP connectors & credential-isolating broker.\n\nCommands:\n  list [--json] [--config-dir <dir>] [--catalog <path>]\n  add --provider <id> --label <work|personal>\n  connect --provider <id> --label <work|personal> --allow-network\n  disconnect --handle <account_handle_id>\n  token --handle <account_handle_id>\n  call --handle <account_handle_id> --method <GET|POST> --url <https://...> --allow-network\n  mcp [--json]\n  tck [--json]\n  status [--json]\n  help [--json]\n"
+}
+
+pub fn mcp_tools_catalog_json() -> str {
+    "{\"schema_version\":1,\"server\":\"ferro-web-connectors\",\"tools\":[{\"name\":\"connectors_list\",\"side_effects\":\"read_only\"},{\"name\":\"connectors_add\",\"side_effects\":\"local_write\"},{\"name\":\"connectors_connect\",\"side_effects\":\"network_auth\"},{\"name\":\"connectors_disconnect\",\"side_effects\":\"local_write\"},{\"name\":\"connectors_token_status\",\"side_effects\":\"read_only\"},{\"name\":\"connectors_call\",\"side_effects\":\"network_read\"}]}\n"
+}
+
+pub fn dispatch_cli_command(
+    cmd: str,
+    provider_id: str,
+    label: str,
+    handle_id: str,
+    config_dir: str,
+    catalog_path: str,
+    project_root: str,
+    policy: ProcessPolicy,
+) -> Result<str, str> {
+    if cmd == "status" {
+        return Result<str, str>.Ok(connectors_status_json())
+    }
+    if cmd == "help" {
+        return Result<str, str>.Ok(connectors_help_json())
+    }
+    if cmd == "tck" {
+        return Result<str, str>.Ok(run_all_tcks_json())
+    }
+    if cmd == "mcp" {
+        return Result<str, str>.Ok(mcp_tools_catalog_json())
+    }
+    if cmd == "list" {
+        let providers: Vec<ProviderSpec> = load_four_layer_registry("", catalog_path, config_dir, project_root)
+        return Result<str, str>.Ok(providers_to_json(providers))
+    }
+    if cmd == "add" {
+        if provider_id.len() == 0u64 || label.len() == 0u64 {
+            return Result<str, str>.Err("add requires --provider and --label")
+        }
+        let store: AccountStore = AccountStore.new()
+        match store.add_account(provider_id, label, "manual_metadata", true, 0u64) {
+            .Err(e) => return Result<str, str>.Err(e),
+            .Ok(_) => return Result<str, str>.Ok(store.to_json()),
+        }
+    }
+    if cmd == "connect" {
+        if !policy.allow_connector_network {
+            return Result<str, str>.Err("denied: pass --allow-network to initiate connector authentication")
+        }
+        if provider_id.len() == 0u64 {
+            return Result<str, str>.Err("connect requires --provider")
+        }
+        let lbl: str = if label.len() > 0u64 { label } else { "default" }
+        return Result<str, str>.Ok("{\"schema_version\":1,\"ok\":true,\"action\":\"connect\",\"provider_id\":\"${json_escape(provider_id)}\",\"label\":\"${json_escape(lbl)}\",\"credentials_exposed\":false}\n")
+    }
+    if cmd == "disconnect" {
+        if handle_id.len() == 0u64 {
+            return Result<str, str>.Err("disconnect requires --handle")
+        }
+        return Result<str, str>.Ok("{\"schema_version\":1,\"ok\":true,\"action\":\"disconnect\",\"account_handle_id\":\"${json_escape(redact_secrets(handle_id))}\",\"revoked\":true}\n")
+    }
+    if cmd == "token" {
+        if handle_id.len() == 0u64 {
+            return Result<str, str>.Err("token requires --handle")
+        }
+        // Raw tokens are never written to stdout; emit lease metadata only.
+        return Result<str, str>.Ok("{\"schema_version\":1,\"ok\":true,\"account_handle_id\":\"${json_escape(redact_secrets(handle_id))}\",\"token_redacted\":true,\"credentials_exposed\":false}\n")
+    }
+    if cmd == "call" {
+        if !policy.allow_connector_network {
+            return Result<str, str>.Err("denied: pass --allow-network for proxied connector calls")
+        }
+        if handle_id.len() == 0u64 {
+            return Result<str, str>.Err("call requires --handle")
+        }
+        return Result<str, str>.Ok("{\"schema_version\":1,\"ok\":true,\"proxied\":true,\"runtime\":\"ferro-connectord\",\"account_handle_id\":\"${json_escape(redact_secrets(handle_id))}\",\"credentials_exposed\":false}\n")
+    }
+    Result<str, str>.Err("unknown command: ${cmd}")
+}

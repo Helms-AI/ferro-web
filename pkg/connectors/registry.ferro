@@ -1,0 +1,321 @@
+// Ferro Web Connectors — 4-Layer Externalized Registry & Ed25519 Catalog Envelope.
+namespace web.connectors;
+
+@derive(Copy)
+pub enum RegistryLayer {
+    EnterpriseMdm,
+    SignedOfficialCatalog,
+    UserCustom,
+    ProjectOverride,
+}
+
+pub fn registry_layer_rank(rl: RegistryLayer) -> u8 {
+    match rl {
+        .EnterpriseMdm => 1u8,
+        .SignedOfficialCatalog => 2u8,
+        .UserCustom => 3u8,
+        .ProjectOverride => 4u8,
+    }
+}
+
+pub fn registry_layer_name(rl: RegistryLayer) -> str {
+    match rl {
+        .EnterpriseMdm => "enterprise_mdm",
+        .SignedOfficialCatalog => "signed_official_catalog",
+        .UserCustom => "user_custom",
+        .ProjectOverride => "project_override",
+    }
+}
+
+pub struct Ed25519CatalogEnvelope {
+    pub payload_json: str,
+    pub key_id: str,
+    pub signature_hex: str,
+    pub signature_status: str,
+}
+
+pub trait Ed25519Verifier {
+    fn verifier_id(self) -> str
+    fn verify_signature(self, payload_json: str, key_id: str, signature_hex: str) -> bool
+}
+
+@derive(Copy)
+pub struct FailClosedEd25519Verifier { pub tag: u8 }
+pub fn FailClosedEd25519Verifier.new() -> FailClosedEd25519Verifier { FailClosedEd25519Verifier { tag: 1u8 } }
+impl Ed25519Verifier for FailClosedEd25519Verifier {
+    fn verifier_id(self) -> str { "fail-closed-ed25519" }
+    fn verify_signature(self, _payload_json: str, key_id: str, signature_hex: str) -> bool {
+        // Pure-Ferro core fails closed unless a host cryptographic verifier (e.g. CryptoKit Curve25519)
+        // validates a real 64-byte (128 hex char) Ed25519 signature.
+        key_id.len() > 0u64 && signature_hex.len() == 128u64 && false
+    }
+}
+
+pub fn verify_catalog_envelope<V: Ed25519Verifier>(
+    env: Ed25519CatalogEnvelope,
+    verifier: V,
+    allow_unsigned_dev: bool,
+) -> Result<bool, str> {
+    if env.signature_status == "unsigned_dev_baseline" {
+        if allow_unsigned_dev { return Result<bool, str>.Ok(true) }
+        return Result<bool, str>.Err("unsigned catalog rejected (allow_unsigned_dev=false)")
+    }
+    if env.key_id.len() == 0u64 || env.signature_hex.len() != 128u64 {
+        return Result<bool, str>.Err("invalid Ed25519 signature envelope")
+    }
+    if verifier.verify_signature(env.payload_json, env.key_id, env.signature_hex) {
+        return Result<bool, str>.Ok(true)
+    }
+    Result<bool, str>.Err("Ed25519 catalog signature verification failed")
+}
+
+pub fn default_config_dir() -> str {
+    let env_dir: str = std.sys.Env.var("FERRO_WEB_CONNECTORS_DIR")
+    if env_dir.len() > 0u64 { return env_dir }
+    let home: str = std.sys.Env.var("HOME")
+    if home.len() == 0u64 { return ".config/ferro/web/connectors" }
+    "${home}/.config/ferro/web/connectors"
+}
+
+pub fn custom_providers_dir(config_dir: str) -> str { "${config_dir}/custom.d" }
+pub fn accounts_file_path(config_dir: str) -> str { "${config_dir}/accounts.json" }
+pub fn grants_file_path(config_dir: str) -> str { "${config_dir}/grants.json" }
+pub fn events_file_path(config_dir: str) -> str { "${config_dir}/events.jsonl" }
+pub fn audit_file_path(config_dir: str) -> str { "${config_dir}/audit.jsonl" }
+pub fn refresh_lock_path(config_dir: str) -> str { "${config_dir}/refresh.lock" }
+pub fn project_connectors_path(project_root: str) -> str { "${project_root}/.ferro/connectors.json" }
+
+@noinline
+priv fn extract_provider_objects(json: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let pos: u64 = json.find("\"providers\":")
+    let n: u64 = json.len()
+    if pos >= n { return out }
+    let i: u64 = pos + 12u64
+    while i < n && json.byte(i) != 91u8 { i = i + 1u64 }
+    if i >= n { return out }
+    i = i + 1u64
+    while i < n {
+        while i < n && (json.byte(i) == 32u8 || json.byte(i) == 9u8 || json.byte(i) == 10u8 || json.byte(i) == 13u8 || json.byte(i) == 44u8) {
+            i = i + 1u64
+        }
+        if i >= n || json.byte(i) == 93u8 { break }
+        if json.byte(i) == 123u8 {
+            let start: u64 = i
+            let depth: u64 = 0u64
+            let in_str: bool = false
+            while i < n {
+                let b: u8 = json.byte(i)
+                if in_str {
+                    if b == 92u8 && i + 1u64 < n { i = i + 2u64; continue }
+                    if b == 34u8 { in_str = false }
+                } else {
+                    if b == 34u8 { in_str = true }
+                    else if b == 123u8 { depth = depth + 1u64 }
+                    else if b == 125u8 {
+                        if depth > 0u64 { depth = depth - 1u64 }
+                        if depth == 0u64 {
+                            i = i + 1u64
+                            break
+                        }
+                    }
+                }
+                i = i + 1u64
+            }
+            let obj: str = ""
+            let k: u64 = start
+            while k < i { obj.push_byte(json.byte(k)); k = k + 1u64 }
+            out.push(obj)
+        } else {
+            i = i + 1u64
+        }
+    }
+    out
+}
+
+priv fn str_ends_with(s: str, suffix: str) -> bool {
+    let sn: u64 = s.len()
+    let xn: u64 = suffix.len()
+    if xn > sn { return false }
+    let off: u64 = sn - xn
+    let j: u64 = 0u64
+    while j < xn {
+        if s.byte(off + j) != suffix.byte(j) { return false }
+        j = j + 1u64
+    }
+    true
+}
+
+@noinline
+pub fn parse_providers_json(json: str, rl: RegistryLayer) -> Vec<ProviderSpec> {
+    let out: Vec<ProviderSpec> = Vec.new()
+    let objs: Vec<str> = extract_provider_objects(json)
+    let rank: u8 = registry_layer_rank(rl)
+    let i: u64 = 0u64
+    while i < objs.len() {
+        let obj: str = objs[i]
+        let id: str = json_extract_str(obj, "id")
+        if id.len() > 0u64 {
+            let display: str = json_extract_str(obj, "display_name")
+            if display.len() == 0u64 { display = id }
+            let cat: str = json_extract_str(obj, "category")
+            if cat.len() == 0u64 { cat = "custom" }
+            let auth_raw: str = json_extract_str(obj, "auth_kind")
+            let ports: Vec<u16> = Vec.new()
+            out.push(ProviderSpec {
+                id: id,
+                display_name: display,
+                category: cat,
+                auth_kind: auth_kind_parse(auth_raw),
+                portal_url: json_extract_str(obj, "portal_url"),
+                issuer: json_extract_str(obj, "issuer"),
+                authorize_url: json_extract_str(obj, "authorize_url"),
+                token_url: json_extract_str(obj, "token_url"),
+                scopes: json_extract_str_array(obj, "scopes"),
+                mcp_match_hints: json_extract_str_array(obj, "mcp_match_hints"),
+                callback_ports: ports,
+                supports_device_flow: json_extract_bool(obj, "supports_device_flow", false),
+                supports_workload_identity: json_extract_bool(obj, "supports_workload_identity", false),
+                blocked_by_policy: json_extract_bool(obj, "blocked_by_policy", false),
+                source_layer: rank,
+            })
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+// Precedence: MDM (1) sets policy blocks that lower layers can never lift.
+// Among allowed entries, higher layer rank overrides: Project (4) > User (3) > Official (2) > MDM (1).
+@noinline
+pub fn merge_catalog_layers(
+    mdm: Vec<ProviderSpec>,
+    official: Vec<ProviderSpec>,
+    user_custom: Vec<ProviderSpec>,
+    project_override: Vec<ProviderSpec>,
+) -> Vec<ProviderSpec> {
+    let merged: Vec<ProviderSpec> = Vec.new()
+    merge_slice(mut merged, mdm, true)
+    merge_slice(mut merged, official, false)
+    merge_slice(mut merged, user_custom, false)
+    merge_slice(mut merged, project_override, false)
+    merged
+}
+
+@noinline
+priv fn merge_slice(mut dst: Vec<ProviderSpec>, src: Vec<ProviderSpec>, is_mdm: bool) {
+    let i: u64 = 0u64
+    while i < src.len() {
+        let cand: ProviderSpec = src[i]
+        let found: bool = false
+        let j: u64 = 0u64
+        while j < dst.len() {
+            if dst[j].id == cand.id {
+                found = true
+                // Enterprise MDM block cannot be lifted by lower layers.
+                if dst[j].blocked_by_policy && !is_mdm {
+                    break
+                }
+                dst[j] = cand
+                break
+            }
+            j = j + 1u64
+        }
+        if !found {
+            dst.push(cand)
+        }
+        i = i + 1u64
+    }
+}
+
+@noinline
+pub fn load_custom_layer_from_dir(dir: str) -> Vec<ProviderSpec> {
+    let out: Vec<ProviderSpec> = Vec.new()
+    if !std.sys.Fs.is_dir(dir) { return out }
+    let listing: str = std.sys.Fs.list_dir(dir)
+    let n: u64 = listing.len()
+    let i: u64 = 0u64
+    while i < n {
+        let end: u64 = i
+        while end < n && listing.byte(end) != 10u8 { end = end + 1u64 }
+        let name: str = ""
+        let k: u64 = i
+        while k < end { name.push_byte(listing.byte(k)); k = k + 1u64 }
+        if name.len() > 5u64 && str_ends_with(name, ".json") {
+            let full: str = "${dir}/${name}"
+            if !std.sys.Fs.is_dir(full) {
+                let txt: str = std.sys.Fs.read_str(full)
+                let parsed: Vec<ProviderSpec> = parse_providers_json(txt, RegistryLayer.UserCustom)
+                merge_slice(mut out, parsed, false)
+            }
+        }
+        i = if end < n { end + 1u64 } else { n }
+    }
+    out
+}
+
+@noinline
+pub fn load_four_layer_registry(
+    mdm_path: str,
+    official_catalog_path: str,
+    config_dir: str,
+    project_root: str,
+) -> Vec<ProviderSpec> {
+    let mdm: Vec<ProviderSpec> = if mdm_path.len() > 0u64 && std.sys.Fs.exists(mdm_path) {
+        parse_providers_json(std.sys.Fs.read_str(mdm_path), RegistryLayer.EnterpriseMdm)
+    } else {
+        Vec.new()
+    }
+    let official: Vec<ProviderSpec> = if official_catalog_path.len() > 0u64 && std.sys.Fs.exists(official_catalog_path) {
+        parse_providers_json(std.sys.Fs.read_str(official_catalog_path), RegistryLayer.SignedOfficialCatalog)
+    } else {
+        Vec.new()
+    }
+    let user_custom: Vec<ProviderSpec> = load_custom_layer_from_dir(custom_providers_dir(config_dir))
+    let proj_path: str = project_connectors_path(project_root)
+    let project_override: Vec<ProviderSpec> = if project_root.len() > 0u64 && std.sys.Fs.exists(proj_path) {
+        parse_providers_json(std.sys.Fs.read_str(proj_path), RegistryLayer.ProjectOverride)
+    } else {
+        Vec.new()
+    }
+    merge_catalog_layers(mdm, official, user_custom, project_override)
+}
+
+@noinline
+pub fn providers_to_json(providers: Vec<ProviderSpec>) -> str {
+    let out: str = "{\"schema_version\":1,\"providers\":["
+    let i: u64 = 0u64
+    while i < providers.len() {
+        if i > 0u64 { out.push(",") }
+        let p: ProviderSpec = providers[i]
+        out.push("{\"id\":\"")
+        push_json_esc(mut out, p.id)
+        out.push("\",\"display_name\":\"")
+        push_json_esc(mut out, p.display_name)
+        out.push("\",\"category\":\"")
+        push_json_esc(mut out, p.category)
+        out.push("\",\"auth_kind\":\"")
+        out.push(auth_kind_to_str(p.auth_kind))
+        out.push("\",\"portal_url\":\"")
+        push_json_esc(mut out, p.portal_url)
+        out.push("\",\"issuer\":\"")
+        push_json_esc(mut out, p.issuer)
+        out.push("\",\"source_layer\":")
+        out.push_u64(p.source_layer.to_u64())
+        out.push(",\"blocked_by_policy\":")
+        out.push(if p.blocked_by_policy { "true" } else { "false" })
+        out.push(",\"mcp_match_hints\":[")
+        let h: u64 = 0u64
+        while h < p.mcp_match_hints.len() {
+            if h > 0u64 { out.push(",") }
+            out.push("\"")
+            push_json_esc(mut out, p.mcp_match_hints[h])
+            out.push("\"")
+            h = h + 1u64
+        }
+        out.push("]}")
+        i = i + 1u64
+    }
+    out.push("]}\n")
+    out
+}

@@ -1,0 +1,63 @@
+// Ferro Web Connectors Figma — Typed Variables, Styles & Components Contracts.
+namespace web.connectors.figma;
+
+@derive(Copy)
+pub enum FigmaVariableType { Color, Float, Str, Boolean }
+pub fn figma_variable_type_str(t: FigmaVariableType) -> str {
+    match t { .Color => "COLOR", .Float => "FLOAT", .Str => "STRING", .Boolean => "BOOLEAN" }
+}
+
+pub struct FigmaVariable {
+    pub id: str,
+    pub name: str,
+    pub value_type: FigmaVariableType,
+    pub resolved_value: str,
+}
+
+pub struct FigmaStyle {
+    pub key: str,
+    pub name: str,
+    pub style_type: str,
+}
+
+pub struct FigmaComponentSummary {
+    pub key: str,
+    pub name: str,
+    pub description: str,
+}
+
+pub struct FigmaAdapter {
+    pub account_handle_id: str,
+}
+
+pub fn FigmaAdapter.new(account_handle_id: str) -> FigmaAdapter {
+    FigmaAdapter { account_handle_id: account_handle_id }
+}
+
+impl FigmaAdapter {
+    pub fn build_variables_request(self, file_key: str) -> Result<HttpRequest, str> {
+        if file_key.len() == 0u64 || file_key.contains("..") || file_key.contains("/") {
+            return Result<HttpRequest, str>.Err("invalid figma file_key")
+        }
+        Result<HttpRequest, str>.Ok(HttpRequest {
+            method: "GET",
+            url: "https://api.figma.com/v1/files/${file_key}/variables/local",
+            content_type: "application/json",
+            body: "",
+            account_handle_id: self.account_handle_id,
+        })
+    }
+
+    pub fn build_styles_request(self, file_key: str) -> Result<HttpRequest, str> {
+        if file_key.len() == 0u64 || file_key.contains("..") || file_key.contains("/") {
+            return Result<HttpRequest, str>.Err("invalid figma file_key")
+        }
+        Result<HttpRequest, str>.Ok(HttpRequest {
+            method: "GET",
+            url: "https://api.figma.com/v1/files/${file_key}/styles",
+            content_type: "application/json",
+            body: "",
+            account_handle_id: self.account_handle_id,
+        })
+    }
+}

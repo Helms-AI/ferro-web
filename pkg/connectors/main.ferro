@@ -1,0 +1,55 @@
+// Ferro Web Connectors — CLI Entrypoint (`ferro-web-connectors`).
+namespace web.connectors;
+
+priv fn cli_arg(i: u64) -> str { std.sys.Env.raw_arg(i) }
+
+pub fn main() -> u8 {
+    let argc: u64 = std.sys.Env.raw_argc()
+    if argc <= 1u64 {
+        std.sys.Stdio.write_out(connectors_help_text())
+        return 0u8
+    }
+
+    let cmd: str = cli_arg(1u64)
+    if cmd == "--version" || cmd == "-V" {
+        std.sys.Stdio.write_out("${connectors_cli_name()} ${ferro_web_version()}\n")
+        return 0u8
+    }
+    if cmd == "--help" || cmd == "-h" {
+        std.sys.Stdio.write_out(connectors_help_text())
+        return 0u8
+    }
+
+    let provider_id: str = ""
+    let label: str = ""
+    let handle_id: str = ""
+    let config_dir: str = default_config_dir()
+    let catalog_path: str = "catalog/providers.json"
+    let project_root: str = "."
+    let policy: ProcessPolicy = ProcessPolicy.safe_default()
+
+    let i: u64 = 2u64
+    while i < argc {
+        let a: str = cli_arg(i)
+        if a == "--allow-network" { policy.allow_connector_network = true; policy.read_only_default = false }
+        else if a == "--provider" && i + 1u64 < argc { provider_id = cli_arg(i + 1u64); i = i + 1u64 }
+        else if a == "--label" && i + 1u64 < argc { label = cli_arg(i + 1u64); i = i + 1u64 }
+        else if a == "--handle" && i + 1u64 < argc { handle_id = cli_arg(i + 1u64); i = i + 1u64 }
+        else if a == "--config-dir" && i + 1u64 < argc { config_dir = cli_arg(i + 1u64); i = i + 1u64 }
+        else if a == "--catalog" && i + 1u64 < argc { catalog_path = cli_arg(i + 1u64); i = i + 1u64 }
+        else if a == "--project-root" && i + 1u64 < argc { project_root = cli_arg(i + 1u64); i = i + 1u64 }
+        i = i + 1u64
+    }
+
+    match dispatch_cli_command(cmd, provider_id, label, handle_id, config_dir, catalog_path, project_root, policy) {
+        .Ok(out) => {
+            std.sys.Stdio.write_out(out)
+            0u8
+        },
+        .Err(err) => {
+            let safe: str = json_escape(redact_secrets(err))
+            std.sys.Stdio.write_out("{\"schema_version\":1,\"ok\":false,\"error\":\"${safe}\"}\n")
+            1u8
+        },
+    }
+}

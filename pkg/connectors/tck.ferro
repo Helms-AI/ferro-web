@@ -1,0 +1,189 @@
+// Ferro Web Connectors — Executable Generic Zero-Vtable TCK.
+namespace web.connectors;
+
+pub struct TckCheck {
+    pub name: str,
+    pub passed: bool,
+    pub detail: str,
+}
+
+pub struct TckReport {
+    pub contract_id: str,
+    pub provider_id: str,
+    pub ok: bool,
+    pub passed: u64,
+    pub failed: u64,
+    pub checks: Vec<TckCheck>,
+}
+
+priv fn tck_push(mut rep: TckReport, name: str, ok: bool, detail: str) {
+    if ok {
+        rep.passed = rep.passed + 1u64
+    } else {
+        rep.failed = rep.failed + 1u64
+        rep.ok = false
+    }
+    rep.checks.push(TckCheck { name: name, passed: ok, detail: detail })
+}
+
+priv fn mk_tck_report(contract_id: str, provider_id: str) -> TckReport {
+    TckReport {
+        contract_id: contract_id,
+        provider_id: provider_id,
+        ok: true,
+        passed: 0u64,
+        failed: 0u64,
+        checks: Vec.new(),
+    }
+}
+
+// Generic connector TCK verifying:
+// 1. Zero raw token leakage in runtime health & account store metadata
+// 2. ZeroizingBuffer scrub-on-drop semantics
+// 3. Rotating-refresh race deduplication under single-flight `refresh.lock`
+// 4. `invalid_grant` circuit breaker opening and blocking retries
+// 5. CSRF state constant-time mismatch rejection
+// 6. Secret redaction across headers, tokens, API keys, and URL userinfo
+// 7. Peer verification rejecting mismatched UIDs
+pub fn run_connector_tck<R: ConnectorRuntime, V: SecretVault>(
+    mut runtime: R,
+    mut vault: V,
+) -> TckReport {
+    let rid: str = runtime.runtime_id()
+    let rep: TckReport = mk_tck_report(web_connectors_contract_id(), rid)
+
+    // 1. Health status contains zero secrets
+    let health: str = runtime.health_status_json()
+    let health_clean: bool = !looks_like_secret(health) && health.contains("\"credentials_exposed\":false")
+    tck_push(mut rep, "health_zero_secret_leak", health_clean, rid)
+
+    // 2. ZeroizingBuffer scrubs memory completely
+    let buf: ZeroizingBuffer = ZeroizingBuffer.from_str("sk-secret-token-value-1234")
+    let stored_ok: bool = vault.store_secret("acct_tck_work_1", buf)
+    buf.zeroize()
+    tck_push(mut rep, "zeroizing_buffer_scrubbed", stored_ok && buf.is_zeroed() && buf.wiped, "buffer wiped to zeros")
+
+    // 3. AccountStore metadata rejects secrets & emits zero raw tokens
+    let store: AccountStore = AccountStore.new()
+    let bad_res: bool = match store.add_account("github", "work", "Bearer secret123", true, 100u64) {
+        .Err(_) => true,
+        .Ok(_) => false,
+    }
+    let good_res: bool = match store.add_account("github", "work", "oauth_pkce", true, 100u64) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+    let store_json: str = store.to_json()
+    let store_clean: bool = bad_res && good_res && store_json.contains("\"contains_secrets\":false") && !looks_like_secret(store_json)
+    tck_push(mut rep, "metadata_store_zero_secrets", store_clean, "accounts.json metadata only")
+
+    // 4. Rotating-refresh race deduplication
+    let coord: RefreshLockCoordinator = RefreshLockCoordinator.new("/tmp/tck-refresh.lock")
+    let first: RefreshOutcome = coord.coordinate_refresh("acct_github_work_1", 0u64, "")
+    let raced: RefreshOutcome = coord.coordinate_refresh("acct_github_work_1", 0u64, "")
+    let dedup_ok: bool = match first { .Rotated => true, _ => false }
+        && match raced { .ReusedInFlight => true, _ => false }
+        && coord.rotation_calls == 1u64
+    tck_push(mut rep, "rotating_refresh_race_dedup", dedup_ok, "1 rotation for 2 concurrent callers")
+
+    // 5. invalid_grant circuit breaker
+    let tripped: RefreshOutcome = coord.coordinate_refresh("acct_github_work_1", 1u64, "invalid_grant")
+    let blocked: RefreshOutcome = coord.coordinate_refresh("acct_github_work_1", 1u64, "")
+    let cb_ok: bool = match tripped { .TrippedInvalidGrant => true, _ => false }
+        && match blocked { .BlockedCircuitOpen => true, _ => false }
+        && coord.is_circuit_open("acct_github_work_1")
+    tck_push(mut rep, "invalid_grant_circuit_breaker", cb_ok, "circuit opens immediately on invalid_grant")
+
+    // 6. CSRF state constant-time mismatch check
+    let csrf_ok: bool = ct_eq_str("nonce_abc_123", "nonce_abc_123") && !ct_eq_str("nonce_abc_123", "nonce_abc_124")
+    tck_push(mut rep, "csrf_state_ct_eq_check", csrf_ok, "constant-time state comparison")
+
+    // 7. Secret redaction across headers, tokens, API keys, and URL userinfo
+    let dirty: str = "Authorization: Bearer tok_live_99 https://alice:pw123@example.com/api sk-ant-xyz ghp_12345 figd_999 access_token=abc refresh_token=def"
+    let clean: str = redact_secrets(dirty)
+    let redact_ok: bool = !clean.contains("tok_live_99")
+        && !clean.contains("pw123")
+        && !clean.contains("sk-ant-xyz")
+        && !clean.contains("ghp_12345")
+        && !clean.contains("figd_999")
+        && !clean.contains("access_token=abc")
+        && !clean.contains("refresh_token=def")
+        && clean.contains("[REDACTED]")
+    tck_push(mut rep, "secret_redaction", redact_ok, "all secret patterns redacted")
+
+    // 8. Credential-less proxied call redacts response
+    let call_ok: bool = match runtime.execute_call(HttpRequest {
+        method: "GET",
+        url: "https://api.example.com/v1/me",
+        content_type: "application/json",
+        body: "",
+        account_handle_id: "acct_tck_work_1",
+    }) {
+        .Ok(resp) => resp.redacted && !looks_like_secret(resp.body),
+        .Err(_) => false,
+    }
+    tck_push(mut rep, "proxied_call_redacted", call_ok, "broker response redacted")
+
+    // 9. LocalUidPeerVerifier rejects mismatched UID
+    let pv: LocalUidPeerVerifier = LocalUidPeerVerifier.new()
+    let peer_ok: bool = match pv.verify_peer(501u32, PeerCredentials { uid: 501u32, gid: 20u32, pid: 42u32 }) { .Ok(_) => true, .Err(_) => false }
+        && match pv.verify_peer(501u32, PeerCredentials { uid: 502u32, gid: 20u32, pid: 42u32 }) { .Err(_) => true, .Ok(_) => false }
+    tck_push(mut rep, "peer_uid_verification", peer_ok, "rejects mismatched peer uid")
+
+    rep
+}
+
+@noinline
+pub fn tck_report_json(rep: TckReport) -> str {
+    let out: str = "{\"contract_id\":\""
+    push_json_esc(mut out, rep.contract_id)
+    out.push("\",\"provider_id\":\"")
+    push_json_esc(mut out, rep.provider_id)
+    out.push("\",\"ok\":")
+    out.push(if rep.ok { "true" } else { "false" })
+    out.push(",\"passed\":")
+    out.push_u64(rep.passed)
+    out.push(",\"failed\":")
+    out.push_u64(rep.failed)
+    out.push("}")
+    out
+}
+
+@noinline
+pub fn run_all_tcks_json() -> str {
+    let v1: InMemorySecretVault = InMemorySecretVault.new()
+    let rt1: BrokerRuntime<InMemorySecretVault, MockHttpTransport> = BrokerRuntime {
+        config: BrokerConfig.default_for("/tmp/ferro-web-tck"),
+        host_uid: 501u32,
+        peer: PeerCredentials { uid: 501u32, gid: 20u32, pid: 100u32 },
+        vault: InMemorySecretVault.new(),
+        transport: MockHttpTransport.new(200u32, "{\"token\":\"Bearer leak_in_body\"}"),
+    }
+    let _ = rt1.vault.store_secret("acct_tck_work_1", ZeroizingBuffer.from_str("sk-broker-fixture"))
+    let r1: TckReport = run_connector_tck(mut rt1, mut v1)
+
+    let v2: InMemorySecretVault = InMemorySecretVault.new()
+    let rt2: InProcessFallbackRuntime<InMemorySecretVault, MockHttpTransport> = InProcessFallbackRuntime {
+        vault: InMemorySecretVault.new(),
+        transport: MockHttpTransport.new(200u32, "{\"ok\":true}"),
+    }
+    let _ = rt2.vault.store_secret("acct_tck_work_1", ZeroizingBuffer.from_str("sk-fallback-fixture"))
+    let r2: TckReport = run_connector_tck(mut rt2, mut v2)
+
+    let all_ok: bool = r1.ok && r2.ok
+    let total_passed: u64 = r1.passed + r2.passed
+    let total_failed: u64 = r1.failed + r2.failed
+
+    let out: str = "{\"schema_version\":1,\"all_passed\":"
+    out.push(if all_ok { "true" } else { "false" })
+    out.push(",\"runtimes_verified\":2,\"checks_passed\":")
+    out.push_u64(total_passed)
+    out.push(",\"checks_failed\":")
+    out.push_u64(total_failed)
+    out.push(",\"reports\":[")
+    out.push(tck_report_json(r1))
+    out.push(",")
+    out.push(tck_report_json(r2))
+    out.push("]}\n")
+    out
+}
