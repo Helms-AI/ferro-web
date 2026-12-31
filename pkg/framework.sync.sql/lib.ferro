@@ -1,0 +1,142 @@
+// Ferro Web Framework Sync SQL — strict identifier allowlist (<=51B prefix), single-stmt DDL & composite keyset pagination.
+namespace web.framework.sync.sql;
+
+pub fn ssql_contract_id() -> str { "@ferro/web-framework-sync-sql@1" }
+pub fn ssql_max_prefix_len() -> u64 { 51u64 } // 51 + len("_checkpoints")(12) == 63 (Postgres limit)
+pub fn ssql_max_ident_len() -> u64 { 63u64 }
+
+pub struct SsqlQuery {
+    pub sql: str,
+    pub params: Vec<str>,
+}
+
+pub struct SsqlCheckpoint {
+    pub stream_id: str,
+    pub cursor_rev: u64,
+}
+
+pub fn ssql_is_valid_ident(name: str) -> bool {
+    let n: u64 = name.len()
+    if n == 0u64 || n > ssql_max_ident_len() { return false }
+    let c0: u8 = name.byte(0u64)
+    if !((c0 >= 65u8 && c0 <= 90u8) || (c0 >= 97u8 && c0 <= 122u8) || c0 == 95u8) {
+        return false
+    }
+    let i: u64 = 1u64
+    while i < n {
+        let c: u8 = name.byte(i)
+        let ok: bool = (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) || c == 95u8
+        if !ok { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+pub fn ssql_is_valid_prefix(prefix: str) -> bool {
+    prefix.len() <= ssql_max_prefix_len() && ssql_is_valid_ident(prefix)
+}
+
+pub fn ssql_u64_to_str(v: u64) -> str {
+    if v == 0u64 { return "0" }
+    let digits: Vec<u8> = Vec.new()
+    let x: u64 = v
+    while x > 0u64 {
+        digits.push((48u64 + (x % 10u64)).to_u8())
+        x = x / 10u64
+    }
+    let out: str = ""
+    let i: u64 = digits.len()
+    while i > 0u64 {
+        i = i - 1u64
+        out.push_byte(digits[i])
+    }
+    out
+}
+
+pub fn ssql_ddl_ops(table_prefix: str) -> Result<str, str> {
+    if !ssql_is_valid_prefix(table_prefix) {
+        return Result<str, str>.Err("sync.sql: invalid table prefix identifier")
+    }
+    Result<str, str>.Ok("CREATE TABLE IF NOT EXISTS ${table_prefix}_ops (rev INTEGER NOT NULL, actor_id INTEGER NOT NULL, doc_key TEXT NOT NULL, doc_value TEXT NOT NULL, deleted INTEGER NOT NULL, PRIMARY KEY (rev, actor_id))")
+}
+
+pub fn ssql_ddl_checkpoints(table_prefix: str) -> Result<str, str> {
+    if !ssql_is_valid_prefix(table_prefix) {
+        return Result<str, str>.Err("sync.sql: invalid table prefix identifier")
+    }
+    Result<str, str>.Ok("CREATE TABLE IF NOT EXISTS ${table_prefix}_checkpoints (stream_id TEXT PRIMARY KEY, cursor_rev INTEGER NOT NULL)")
+}
+
+pub fn ssql_build_insert_op(table_prefix: str, op: SyncOp) -> Result<SsqlQuery, str> {
+    if !ssql_is_valid_prefix(table_prefix) {
+        return Result<SsqlQuery, str>.Err("sync.sql: invalid table prefix")
+    }
+    let _v: bool = match sync_validate_op(SyncOp { rev: op.rev, actor_id: op.actor_id, key: op.key, value: op.value, deleted: op.deleted }) {
+        .Ok(b) => b,
+        .Err(e) => return Result<SsqlQuery, str>.Err(e),
+    }
+    let sql: str = "INSERT INTO ${table_prefix}_ops (rev, actor_id, doc_key, doc_value, deleted) VALUES (?, ?, ?, ?, ?) ON CONFLICT (rev, actor_id) DO NOTHING"
+    let params: Vec<str> = Vec.new()
+    params.push(ssql_u64_to_str(op.rev))
+    params.push(ssql_u64_to_str(op.actor_id))
+    params.push(op.key)
+    params.push(op.value)
+    params.push(if op.deleted { "1" } else { "0" })
+    Result<SsqlQuery, str>.Ok(SsqlQuery { sql: sql, params: params })
+}
+
+// Composite (since_rev, since_actor) keyset pagination avoids skipping same-rev ops across actors.
+pub fn ssql_build_select_since(table_prefix: str, since_rev: u64, since_actor: u64, limit: u64) -> Result<SsqlQuery, str> {
+    if !ssql_is_valid_prefix(table_prefix) {
+        return Result<SsqlQuery, str>.Err("sync.sql: invalid table prefix")
+    }
+    if since_rev > sync_max_rev() || since_actor > sync_max_rev() {
+        return Result<SsqlQuery, str>.Err("sync.sql: cursor exceeds signed 64-bit SQL range")
+    }
+    if limit == 0u64 || limit > 1000u64 {
+        return Result<SsqlQuery, str>.Err("sync.sql: limit must be 1..=1000")
+    }
+    let sql: str = "SELECT rev, actor_id, doc_key, doc_value, deleted FROM ${table_prefix}_ops WHERE (rev > ?) OR (rev = ? AND actor_id > ?) ORDER BY rev ASC, actor_id ASC LIMIT ?"
+    let params: Vec<str> = Vec.new()
+    params.push(ssql_u64_to_str(since_rev))
+    params.push(ssql_u64_to_str(since_rev))
+    params.push(ssql_u64_to_str(since_actor))
+    params.push(ssql_u64_to_str(limit))
+    Result<SsqlQuery, str>.Ok(SsqlQuery { sql: sql, params: params })
+}
+
+pub fn ssql_checkpoint_advance(mut cp: SsqlCheckpoint, new_rev: u64) -> Result<bool, str> {
+    if !ssql_is_valid_ident(cp.stream_id) {
+        return Result<bool, str>.Err("sync.sql: invalid stream_id identifier")
+    }
+    if new_rev > sync_max_rev() || new_rev < cp.cursor_rev {
+        return Result<bool, str>.Err("sync.sql: checkpoint invalid or regressed")
+    }
+    cp.cursor_rev = new_rev
+    Result<bool, str>.Ok(true)
+}
+
+test "framework_sync_sql_parameterized_and_sqli_guards" {
+    assert ssql_contract_id() == "@ferro/web-framework-sync-sql@1"
+    assert ssql_is_valid_ident("app_sync") && ssql_is_valid_prefix("app_sync")
+    assert !ssql_is_valid_ident("ops; DROP TABLE users;--")
+    assert !ssql_is_valid_prefix("a_very_long_table_prefix_exceeding_fifty_one_characters_limit")
+    assert match ssql_ddl_ops("app_sync") { .Ok(s) => s.contains("app_sync_ops") && !s.contains(";"), .Err(_) => false }
+    assert match ssql_ddl_checkpoints("app_sync") { .Ok(s) => s.contains("app_sync_checkpoints") && !s.contains(";"), .Err(_) => false }
+    let evil: str = "x'); DROP TABLE app_sync_ops;--"
+    let q: SsqlQuery = match ssql_build_insert_op("app_sync", SyncOp { rev: 5u64, actor_id: 2u64, key: "k1", value: evil, deleted: false }) {
+        .Ok(v) => v,
+        .Err(_) => SsqlQuery { sql: "", params: Vec.new() },
+    }
+    assert q.sql.contains("ON CONFLICT (rev, actor_id) DO NOTHING") && !q.sql.contains("DROP TABLE") && q.params[3] == evil
+    let sel: SsqlQuery = match ssql_build_select_since("app_sync", 4u64, 2u64, 50u64) {
+        .Ok(v) => v,
+        .Err(_) => SsqlQuery { sql: "", params: Vec.new() },
+    }
+    assert sel.params.len() == 4u64 && sel.params[0] == "4" && sel.params[2] == "2" && sel.params[3] == "50"
+    let cp: SsqlCheckpoint = SsqlCheckpoint { stream_id: "main", cursor_rev: 10u64 }
+    assert match ssql_checkpoint_advance(mut cp, 12u64) { .Ok(b) => b && cp.cursor_rev == 12u64, .Err(_) => false }
+    assert match ssql_checkpoint_advance(mut cp, 11u64) { .Err(_) => true, .Ok(_) => false }
+    let bad_cp: SsqlCheckpoint = SsqlCheckpoint { stream_id: "bad;id", cursor_rev: 0u64 }
+    assert match ssql_checkpoint_advance(mut bad_cp, 1u64) { .Err(_) => true, .Ok(_) => false }
+}

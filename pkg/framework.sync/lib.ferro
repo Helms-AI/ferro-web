@@ -1,0 +1,273 @@
+// Ferro Web Framework Sync — overflow-safe Lamport-versioned LWW document sync engine.
+namespace web.framework.sync;
+
+pub fn sync_contract_id() -> str { "@ferro/web-framework-sync@1" }
+pub fn sync_max_ops() -> u64 { 4096u64 }
+pub fn sync_max_entries() -> u64 { 4096u64 }
+pub fn sync_max_key_bytes() -> u64 { 256u64 }
+pub fn sync_max_value_bytes() -> u64 { 65536u64 }
+pub fn sync_max_rev() -> u64 { 0x7fffffffffffffffu64 } // Fits signed 64-bit SQL INTEGER cleanly
+
+@derive(Copy)
+pub struct SyncClock {
+    pub rev: u64,
+    pub actor_id: u64,
+}
+
+pub struct SyncOp {
+    pub rev: u64,
+    pub actor_id: u64,
+    pub key: str,
+    pub value: str,
+    pub deleted: bool,
+}
+
+pub struct SyncEntry {
+    pub key: str,
+    pub value: str,
+    pub deleted: bool,
+    pub rev: u64,
+    pub actor_id: u64,
+}
+
+pub struct SyncDoc {
+    pub clock: SyncClock,
+    pub entries: Vec<SyncEntry>,
+    pub log: Vec<SyncOp>,
+}
+
+priv fn sync_has_key_ctl(s: str) -> bool {
+    let i: u64 = 0u64
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        if c < 32u8 || c == 127u8 { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn sync_has_nul(s: str) -> bool {
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s.byte(i) == 0u8 { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+pub fn sync_clock_new(actor_id: u64) -> SyncClock {
+    SyncClock { rev: 0u64, actor_id: actor_id }
+}
+
+pub fn sync_clock_tick(mut c: SyncClock) -> Result<u64, str> {
+    if c.rev >= sync_max_rev() {
+        return Result<u64, str>.Err("sync: revision clock exhausted")
+    }
+    c.rev = c.rev + 1u64
+    Result<u64, str>.Ok(c.rev)
+}
+
+pub fn sync_clock_observe(mut c: SyncClock, remote_rev: u64) -> Result<u64, str> {
+    if remote_rev >= sync_max_rev() {
+        return Result<u64, str>.Err("sync: remote revision exceeds max")
+    }
+    let base: u64 = if remote_rev > c.rev { remote_rev } else { c.rev }
+    if base >= sync_max_rev() {
+        return Result<u64, str>.Err("sync: revision clock exhausted")
+    }
+    c.rev = base + 1u64
+    Result<u64, str>.Ok(c.rev)
+}
+
+pub fn sync_op_wins(a_rev: u64, a_actor: u64, b_rev: u64, b_actor: u64) -> bool {
+    if a_rev != b_rev { return a_rev > b_rev }
+    a_actor > b_actor
+}
+
+pub fn sync_validate_op(op: SyncOp) -> Result<bool, str> {
+    if op.actor_id == 0u64 || op.actor_id > sync_max_rev() {
+        return Result<bool, str>.Err("sync: actor_id out of range")
+    }
+    if op.key.len() == 0u64 || op.key.len() > sync_max_key_bytes() {
+        return Result<bool, str>.Err("sync: invalid key length")
+    }
+    if sync_has_key_ctl(op.key) {
+        return Result<bool, str>.Err("sync: control byte in key")
+    }
+    if op.value.len() > sync_max_value_bytes() {
+        return Result<bool, str>.Err("sync: value exceeds max bytes")
+    }
+    if sync_has_nul(op.value) {
+        return Result<bool, str>.Err("sync: NUL byte in value")
+    }
+    if op.rev == 0u64 || op.rev >= sync_max_rev() {
+        return Result<bool, str>.Err("sync: revision out of range")
+    }
+    if op.deleted && op.value.len() > 0u64 {
+        return Result<bool, str>.Err("sync: tombstone must carry empty value")
+    }
+    Result<bool, str>.Ok(true)
+}
+
+pub fn sync_doc_new(actor_id: u64) -> SyncDoc {
+    SyncDoc {
+        clock: sync_clock_new(actor_id),
+        entries: Vec.new(),
+        log: Vec.new(),
+    }
+}
+
+pub fn sync_doc_apply_op(mut doc: SyncDoc, op: SyncOp) -> Result<bool, str> {
+    let _ok: bool = match sync_validate_op(op) {
+        .Ok(v) => v,
+        .Err(e) => return Result<bool, str>.Err(e),
+    }
+    let idx: i64 = -1i64
+    let i: u64 = 0u64
+    while i < doc.entries.len() {
+        if doc.entries[i].key == op.key {
+            idx = i.to_i64()
+            break
+        }
+        i = i + 1u64
+    }
+    if idx >= 0i64 {
+        let cur: SyncEntry = doc.entries[idx.to_u64()]
+        if cur.rev == op.rev && cur.actor_id == op.actor_id {
+            if cur.deleted != op.deleted || !(cur.value == op.value) {
+                return Result<bool, str>.Err("sync: equivocating op for same (rev, actor_id)")
+            }
+            return Result<bool, str>.Ok(false)
+        }
+        if !sync_op_wins(op.rev, op.actor_id, cur.rev, cur.actor_id) {
+            // Stale/losing op: ignore without polluting delta log
+            return Result<bool, str>.Ok(false)
+        }
+    } else if doc.entries.len() >= sync_max_entries() {
+        return Result<bool, str>.Err("sync: max entries cap reached")
+    }
+    if doc.log.len() >= sync_max_ops() {
+        return Result<bool, str>.Err("sync: delta log full, compact required")
+    }
+    if op.rev > doc.clock.rev {
+        doc.clock.rev = op.rev
+    }
+    let ne: SyncEntry = SyncEntry {
+        key: op.key,
+        value: op.value,
+        deleted: op.deleted,
+        rev: op.rev,
+        actor_id: op.actor_id,
+    }
+    if idx < 0i64 { doc.entries.push(ne) } else { doc.entries[idx.to_u64()] = ne }
+    doc.log.push(op)
+    Result<bool, str>.Ok(true)
+}
+
+pub fn sync_doc_set(mut doc: SyncDoc, key: str, value: str) -> Result<SyncOp, str> {
+    if doc.log.len() >= sync_max_ops() {
+        return Result<SyncOp, str>.Err("sync: delta log full, compact required")
+    }
+    if doc.clock.rev >= sync_max_rev() - 1u64 {
+        return Result<SyncOp, str>.Err("sync: revision clock exhausted")
+    }
+    let next_rev: u64 = doc.clock.rev + 1u64
+    let op: SyncOp = SyncOp { rev: next_rev, actor_id: doc.clock.actor_id, key: key, value: value, deleted: false }
+    let _a: bool = match sync_doc_apply_op(mut doc, SyncOp { rev: op.rev, actor_id: op.actor_id, key: op.key, value: op.value, deleted: op.deleted }) {
+        .Ok(v) => v,
+        .Err(e) => return Result<SyncOp, str>.Err(e),
+    }
+    Result<SyncOp, str>.Ok(op)
+}
+
+pub fn sync_doc_delete(mut doc: SyncDoc, key: str) -> Result<SyncOp, str> {
+    if doc.log.len() >= sync_max_ops() {
+        return Result<SyncOp, str>.Err("sync: delta log full, compact required")
+    }
+    if doc.clock.rev >= sync_max_rev() - 1u64 {
+        return Result<SyncOp, str>.Err("sync: revision clock exhausted")
+    }
+    let next_rev: u64 = doc.clock.rev + 1u64
+    let op: SyncOp = SyncOp { rev: next_rev, actor_id: doc.clock.actor_id, key: key, value: "", deleted: true }
+    let _a: bool = match sync_doc_apply_op(mut doc, SyncOp { rev: op.rev, actor_id: op.actor_id, key: op.key, value: op.value, deleted: op.deleted }) {
+        .Ok(v) => v,
+        .Err(e) => return Result<SyncOp, str>.Err(e),
+    }
+    Result<SyncOp, str>.Ok(op)
+}
+
+pub fn sync_doc_get(doc: SyncDoc, key: str) -> (bool, str) {
+    let i: u64 = 0u64
+    while i < doc.entries.len() {
+        if doc.entries[i].key == key {
+            if doc.entries[i].deleted { return (false, "") }
+            return (true, doc.entries[i].value)
+        }
+        i = i + 1u64
+    }
+    (false, "")
+}
+
+pub fn sync_doc_pull_since(doc: SyncDoc, since_rev: u64) -> Vec<SyncOp> {
+    let out: Vec<SyncOp> = Vec.new()
+    let i: u64 = 0u64
+    while i < doc.entries.len() {
+        let e: SyncEntry = doc.entries[i]
+        if e.rev > since_rev {
+            out.push(SyncOp { rev: e.rev, actor_id: e.actor_id, key: e.key, value: e.value, deleted: e.deleted })
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+// Retains tombstones newer than stable_rev to prevent resurrection from offline replicas.
+pub fn sync_doc_compact_before(mut doc: SyncDoc, stable_rev: u64) -> u64 {
+    let live: Vec<SyncEntry> = Vec.new()
+    let dropped: u64 = 0u64
+    let i: u64 = 0u64
+    while i < doc.entries.len() {
+        let e: SyncEntry = doc.entries[i]
+        if !e.deleted || e.rev > stable_rev {
+            live.push(e)
+        } else {
+            dropped = dropped + 1u64
+        }
+        i = i + 1u64
+    }
+    doc.entries = live
+    doc.log = Vec.new()
+    dropped
+}
+
+test "framework_sync_lww_merge_idempotency_and_compact" {
+    assert sync_contract_id() == "@ferro/web-framework-sync@1"
+    let d1: SyncDoc = sync_doc_new(1u64)
+    let d2: SyncDoc = sync_doc_new(2u64)
+    let op_a: SyncOp = match sync_doc_set(mut d1, "title", "alpha") { .Ok(v) => v, .Err(_) => SyncOp { rev: 0u64, actor_id: 0u64, key: "", value: "", deleted: false } }
+    let op_b: SyncOp = match sync_doc_set(mut d2, "title", "beta") { .Ok(v) => v, .Err(_) => SyncOp { rev: 0u64, actor_id: 0u64, key: "", value: "", deleted: false } }
+    let _r1: bool = match sync_doc_apply_op(mut d1, SyncOp { rev: op_b.rev, actor_id: op_b.actor_id, key: op_b.key, value: op_b.value, deleted: false }) { .Ok(v) => v, .Err(_) => false }
+    let _r2: bool = match sync_doc_apply_op(mut d2, SyncOp { rev: op_a.rev, actor_id: op_a.actor_id, key: op_a.key, value: op_a.value, deleted: false }) { .Ok(v) => v, .Err(_) => false }
+    let (ok1, v1): (bool, str) = sync_doc_get(d1, "title")
+    let (ok2, v2): (bool, str) = sync_doc_get(d2, "title")
+    assert ok1 && ok2 && v1 == "beta" && v2 == "beta"
+    // Losing op does not bloat d2.log
+    assert d2.log.len() == 1u64
+    // Idempotent duplicate returns Ok(false); equivocation returns Err
+    let dup: bool = match sync_doc_apply_op(mut d1, SyncOp { rev: op_b.rev, actor_id: op_b.actor_id, key: op_b.key, value: op_b.value, deleted: false }) { .Ok(v) => !v, .Err(_) => false }
+    let eqv: bool = match sync_doc_apply_op(mut d1, SyncOp { rev: op_b.rev, actor_id: op_b.actor_id, key: op_b.key, value: "tampered", deleted: false }) { .Err(_) => true, .Ok(_) => false }
+    assert dup && eqv
+    // Reject rev 0, u64::MAX poison, actor 0, bad tombstone, clock tick not mutated on invalid key
+    let prev_rev: u64 = d1.clock.rev
+    assert match sync_doc_set(mut d1, "", "x") { .Err(_) => true, .Ok(_) => false }
+    assert d1.clock.rev == prev_rev
+    assert match sync_validate_op(SyncOp { rev: 0xffffffffffffffffu64, actor_id: 1u64, key: "k", value: "v", deleted: false }) { .Err(_) => true, .Ok(_) => false }
+    assert match sync_validate_op(SyncOp { rev: 1u64, actor_id: 0u64, key: "k", value: "v", deleted: false }) { .Err(_) => true, .Ok(_) => false }
+    assert match sync_validate_op(SyncOp { rev: 1u64, actor_id: 1u64, key: "k", value: "bad", deleted: true }) { .Err(_) => true, .Ok(_) => false }
+    // Delete & watermark-safe compact
+    let _del: bool = match sync_doc_delete(mut d1, "title") { .Ok(_) => true, .Err(_) => false }
+    assert sync_doc_compact_before(mut d1, 1u64) == 0u64 // rev 2 tombstone kept!
+    let (alive, _): (bool, str) = sync_doc_get(d1, "title")
+    assert !alive
+    assert sync_doc_compact_before(mut d1, 2u64) == 1u64 && d1.log.len() == 0u64
+}

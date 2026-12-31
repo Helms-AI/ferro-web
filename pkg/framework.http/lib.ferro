@@ -1,0 +1,230 @@
+// Ferro Web Framework HTTP — router, decoded dotfile/traversal 404 guard, tchar headers & origin-safe redirects.
+namespace web.framework.http;
+
+pub fn fhttp_contract_id() -> str { "@ferro/web-framework-http@1" }
+
+pub struct FhttpRoute {
+    pub method: str,
+    pub pattern: str,
+    pub handler_id: u64,
+}
+
+pub struct FhttpHeader {
+    pub name: str,
+    pub value: str,
+}
+
+pub struct FhttpMatch {
+    pub status: u16,
+    pub handler_id: u64,
+    pub params: Vec<str>,
+}
+
+priv fn fhttp_ascii_lower(c: u8) -> u8 {
+    if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c }
+}
+
+priv fn fhttp_eq_ci(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if fhttp_ascii_lower(a.byte(i)) != fhttp_ascii_lower(b.byte(i)) { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn fhttp_is_tchar(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8)
+        || c == 33u8 || c == 35u8 || c == 36u8 || c == 37u8 || c == 38u8 || c == 39u8
+        || c == 42u8 || c == 43u8 || c == 45u8 || c == 46u8 || c == 94u8 || c == 95u8
+        || c == 96u8 || c == 124u8 || c == 126u8
+}
+
+priv fn fhttp_hex_val(c: u8) -> i32 {
+    if c >= 48u8 && c <= 57u8 { return (c - 48u8).to_i32() }
+    if c >= 65u8 && c <= 70u8 { return (c - 55u8).to_i32() }
+    if c >= 97u8 && c <= 102u8 { return (c - 87u8).to_i32() }
+    -1i32
+}
+
+priv fn fhttp_slice(s: str, a: u64, b: u64) -> str {
+    let out: str = ""
+    let i: u64 = a
+    while i < b { out.push_byte(s.byte(i)); i = i + 1u64 }
+    out
+}
+
+priv fn fhttp_split_path(path: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0u64
+    let n: u64 = path.len()
+    while i < n {
+        while i < n && path.byte(i) == 47u8 { i = i + 1u64 }
+        if i >= n { break }
+        let s: u64 = i
+        while i < n && path.byte(i) != 47u8 { i = i + 1u64 }
+        out.push(fhttp_slice(path, s, i))
+    }
+    out
+}
+
+// Strict check rejecting CTLs, backslashes, malformed/double percent encoding, encoded slashes/dots, and dotfile segments.
+pub fn fhttp_is_dotfile_or_traversal(path: str) -> bool {
+    if path.len() == 0u64 || path.byte(0u64) != 47u8 { return true }
+    let decoded: str = ""
+    let i: u64 = 0u64
+    let n: u64 = path.len()
+    while i < n {
+        let c: u8 = path.byte(i)
+        if c < 0x20u8 || c == 0x7fu8 || c == 92u8 { return true }
+        if c == 37u8 {
+            if i + 2u64 >= n { return true }
+            let hi: i32 = fhttp_hex_val(path.byte(i + 1u64))
+            let lo: i32 = fhttp_hex_val(path.byte(i + 2u64))
+            if hi < 0i32 || lo < 0i32 { return true }
+            let b: u8 = ((hi << 4i32) | lo).to_u8()
+            // Reject encoded NUL/CTL, double-encoding (%25), encoded slashes/backslashes
+            if b < 0x20u8 || b == 0x7fu8 || b == 37u8 || b == 47u8 || b == 92u8 { return true }
+            decoded.push_byte(b)
+            i = i + 3u64
+        } else {
+            decoded.push_byte(c)
+            i = i + 1u64
+        }
+    }
+    let segs: Vec<str> = fhttp_split_path(decoded)
+    let j: u64 = 0u64
+    while j < segs.len() {
+        let seg: str = segs[j]
+        if seg.len() > 0u64 && seg.byte(0u64) == 46u8 { return true }
+        j = j + 1u64
+    }
+    false
+}
+
+pub fn fhttp_match_route(routes: Vec<FhttpRoute>, method: str, path: str) -> FhttpMatch {
+    if fhttp_is_dotfile_or_traversal(path) {
+        return FhttpMatch { status: 404u16, handler_id: 0u64, params: Vec.new() }
+    }
+    let p_segs: Vec<str> = fhttp_split_path(path)
+    let ri: u64 = 0u64
+    while ri < routes.len() {
+        let r: FhttpRoute = routes[ri]
+        if r.method == method {
+            let r_segs: Vec<str> = fhttp_split_path(r.pattern)
+            let params: Vec<str> = Vec.new()
+            let ok: bool = true
+            let si: u64 = 0u64
+            while si < r_segs.len() {
+                let rs: str = r_segs[si]
+                if rs.len() > 0u64 && rs.byte(0u64) == 42u8 {
+                    let rest: str = ""
+                    let k: u64 = si
+                    while k < p_segs.len() {
+                        if k > si { rest.push("/") }
+                        rest.push(p_segs[k])
+                        k = k + 1u64
+                    }
+                    params.push(rest)
+                    return FhttpMatch { status: 200u16, handler_id: r.handler_id, params: params }
+                }
+                if si >= p_segs.len() { ok = false; break }
+                if rs.len() > 0u64 && rs.byte(0u64) == 58u8 {
+                    params.push(p_segs[si])
+                } else if !(rs == p_segs[si]) {
+                    ok = false; break
+                }
+                si = si + 1u64
+            }
+            if ok && si == p_segs.len() {
+                return FhttpMatch { status: 200u16, handler_id: r.handler_id, params: params }
+            }
+        }
+        ri = ri + 1u64
+    }
+    FhttpMatch { status: 404u16, handler_id: 0u64, params: Vec.new() }
+}
+
+pub fn fhttp_validate_header(name: str, value: str) -> Result<bool, str> {
+    if name.len() == 0u64 || name.len() > 128u64 { return Result<bool, str>.Err("http: invalid header name") }
+    let i: u64 = 0u64
+    while i < name.len() {
+        if !fhttp_is_tchar(name.byte(i)) { return Result<bool, str>.Err("http: non-tchar in header name") }
+        i = i + 1u64
+    }
+    let j: u64 = 0u64
+    while j < value.len() {
+        let c: u8 = value.byte(j)
+        if (c < 32u8 && c != 9u8) || c == 127u8 { return Result<bool, str>.Err("http: CTL/CRLF in header value") }
+        j = j + 1u64
+    }
+    Result<bool, str>.Ok(true)
+}
+
+pub fn fhttp_default_security_headers() -> Vec<FhttpHeader> {
+    let out: Vec<FhttpHeader> = Vec.new()
+    out.push(FhttpHeader { name: "X-Content-Type-Options", value: "nosniff" })
+    out.push(FhttpHeader { name: "X-Frame-Options", value: "DENY" })
+    out.push(FhttpHeader { name: "Referrer-Policy", value: "strict-origin-when-cross-origin" })
+    out.push(FhttpHeader { name: "Content-Security-Policy", value: "default-src 'self'; base-uri 'none'; frame-ancestors 'none'" })
+    out
+}
+
+pub fn fhttp_strip_cross_origin_headers(headers: Vec<FhttpHeader>, from_origin: str, to_origin: str) -> Vec<FhttpHeader> {
+    // Fail closed on empty origins (always strip sensitive headers).
+    if from_origin.len() > 0u64 && to_origin.len() > 0u64 && fhttp_eq_ci(from_origin, to_origin) {
+        return headers
+    }
+    let out: Vec<FhttpHeader> = Vec.new()
+    let i: u64 = 0u64
+    while i < headers.len() {
+        let h: FhttpHeader = headers[i]
+        let drop: bool = fhttp_eq_ci(h.name, "authorization")
+            || fhttp_eq_ci(h.name, "proxy-authorization")
+            || fhttp_eq_ci(h.name, "cookie")
+            || fhttp_eq_ci(h.name, "cookie2")
+            || fhttp_eq_ci(h.name, "x-api-key")
+            || fhttp_eq_ci(h.name, "x-auth-token")
+            || fhttp_eq_ci(h.name, "x-csrf-token")
+            || fhttp_eq_ci(h.name, "x-xsrf-token")
+        if !drop { out.push(h) }
+        i = i + 1u64
+    }
+    out
+}
+
+test "framework_http_router_dotfile_headers_and_redirects" {
+    assert fhttp_contract_id() == "@ferro/web-framework-http@1"
+    let routes: Vec<FhttpRoute> = Vec.new()
+    routes.push(FhttpRoute { method: "GET", pattern: "/users/:id", handler_id: 10u64 })
+    routes.push(FhttpRoute { method: "GET", pattern: "/assets/*rest", handler_id: 20u64 })
+    let m1: FhttpMatch = fhttp_match_route(routes, "GET", "/users/42")
+    assert m1.status == 200u16 && m1.handler_id == 10u64 && m1.params.len() == 1u64 && m1.params[0] == "42"
+    let m2: FhttpMatch = fhttp_match_route(routes, "GET", "/assets/css/app.css")
+    assert m2.status == 200u16 && m2.handler_id == 20u64 && m2.params[0] == "css/app.css"
+    // Raw and percent-encoded dotfiles, traversal, double-encoding, and CTLs strictly 404
+    assert fhttp_match_route(routes, "GET", "/.env").status == 404u16
+    assert fhttp_match_route(routes, "GET", "/%2eenv").status == 404u16
+    assert fhttp_match_route(routes, "GET", "/assets/%2e%2e/secret").status == 404u16
+    assert fhttp_match_route(routes, "GET", "/assets/..%2fsecret").status == 404u16
+    assert fhttp_match_route(routes, "GET", "/assets/%252e%252e/secret").status == 404u16
+    assert fhttp_match_route(routes, "GET", "/assets/.git/config").status == 404u16
+    assert fhttp_match_route(routes, "GET", "/assets/../secret").status == 404u16
+    // Header injection & non-tchar rejected
+    assert match fhttp_validate_header("X-Test", "ok\r\nSet-Cookie: evil=1") { .Err(_) => true, .Ok(_) => false }
+    assert match fhttp_validate_header("X;Bad", "1") { .Err(_) => true, .Ok(_) => false }
+    assert match fhttp_validate_header("X(Bad)", "1") { .Err(_) => true, .Ok(_) => false }
+    // Security headers include base-uri 'none'
+    assert fhttp_default_security_headers().len() == 4u64 && fhttp_default_security_headers()[3].value.contains("base-uri 'none'")
+    // Cross-origin & empty-origin redirect strips sensitive headers
+    let hs: Vec<FhttpHeader> = Vec.new()
+    hs.push(FhttpHeader { name: "Authorization", value: "Bearer secret" })
+    hs.push(FhttpHeader { name: "Cookie", value: "sid=abc" })
+    hs.push(FhttpHeader { name: "X-Api-Key", value: "k" })
+    hs.push(FhttpHeader { name: "Accept", value: "application/json" })
+    let kept_same: Vec<FhttpHeader> = fhttp_strip_cross_origin_headers(hs, "https://a.example", "https://a.example")
+    let kept_diff: Vec<FhttpHeader> = fhttp_strip_cross_origin_headers(hs, "https://a.example", "https://b.example")
+    let kept_empty: Vec<FhttpHeader> = fhttp_strip_cross_origin_headers(hs, "", "")
+    assert kept_same.len() == 4u64 && kept_diff.len() == 1u64 && kept_empty.len() == 1u64 && kept_diff[0].name == "Accept"
+}

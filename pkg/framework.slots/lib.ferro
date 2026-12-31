@@ -1,0 +1,85 @@
+// Ferro Web Framework Slots — typed named-slot composition using safe UiNode & escaped text.
+namespace web.framework.slots;
+
+pub fn slot_contract_id() -> str { "@ferro/web-framework-slots@1" }
+pub fn slot_max_count() -> u64 { 64u64 }
+pub fn slot_max_bytes() -> u64 { 262144u64 }
+
+pub struct SlotEntry {
+    priv name: str,
+    priv rendered_html: str,
+}
+
+pub struct SlotMap {
+    priv items: Vec<SlotEntry>,
+}
+
+priv fn slot_is_name(name: str) -> bool {
+    let n: u64 = name.len()
+    if n == 0u64 || n > 64u64 { return false }
+    let i: u64 = 0u64
+    while i < n {
+        let c: u8 = name.byte(i)
+        let ok: bool = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) || c == 95u8 || c == 45u8
+        if !ok { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+pub fn slot_map_new() -> SlotMap {
+    SlotMap { items: Vec.new() }
+}
+
+priv fn slot_put(mut m: SlotMap, name: str, html: str) -> Result<bool, str> {
+    if !slot_is_name(name) { return Result<bool, str>.Err("slots: invalid slot name") }
+    if html.len() > slot_max_bytes() { return Result<bool, str>.Err("slots: content too large") }
+    let i: u64 = 0u64
+    while i < m.items.len() {
+        if m.items[i].name == name {
+            m.items[i] = SlotEntry { name: name, rendered_html: html }
+            return Result<bool, str>.Ok(true)
+        }
+        i = i + 1u64
+    }
+    if m.items.len() >= slot_max_count() { return Result<bool, str>.Err("slots: max slot count reached") }
+    m.items.push(SlotEntry { name: name, rendered_html: html })
+    Result<bool, str>.Ok(true)
+}
+
+pub fn slot_map_set_text(mut m: SlotMap, name: str, text: str) -> Result<bool, str> {
+    slot_put(mut m, name, ui_escape_html(text))
+}
+
+pub fn slot_map_set_node(mut m: SlotMap, name: str, node: UiNode) -> Result<bool, str> {
+    let html: str = match ui_render(node) {
+        .Ok(h) => h,
+        .Err(e) => return Result<bool, str>.Err(e),
+    }
+    slot_put(mut m, name, html)
+}
+
+pub fn slot_render(m: SlotMap, name: str, fallback_text: str) -> str {
+    let i: u64 = 0u64
+    while i < m.items.len() {
+        if m.items[i].name == name {
+            return m.items[i].rendered_html
+        }
+        i = i + 1u64
+    }
+    ui_escape_html(fallback_text)
+}
+
+test "framework_slots_default_escape_and_fallback" {
+    assert slot_contract_id() == "@ferro/web-framework-slots@1"
+    let m: SlotMap = slot_map_new()
+    assert match slot_map_set_text(mut m, "header", "<script>alert(1)</script>") { .Ok(b) => b, .Err(_) => false }
+    assert slot_render(m, "header", "default") == "&lt;script&gt;alert(1)&lt;/script&gt;"
+    assert slot_render(m, "footer", "<b>fallback</b>") == "&lt;b&gt;fallback&lt;/b&gt;"
+    let ks: Vec<UiNode> = Vec.new()
+    ks.push(ui_text("ok"))
+    assert match slot_map_set_node(mut m, "body", ui_elem("main", Vec.new(), ks)) { .Ok(b) => b, .Err(_) => false }
+    assert slot_render(m, "body", "") == "<main>ok</main>"
+    assert match slot_map_set_node(mut m, "evil", ui_elem("script", Vec.new(), Vec.new())) { .Err(_) => true, .Ok(_) => false }
+    assert match slot_map_set_text(mut m, "BAD NAME!", "x") { .Err(_) => true, .Ok(_) => false }
+}

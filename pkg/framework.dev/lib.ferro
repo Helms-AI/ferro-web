@@ -1,0 +1,95 @@
+// Ferro Web Framework Dev — loopback bind guard, invalidation planner & typed HMR patch frames.
+namespace web.framework.dev;
+
+pub fn fdev_contract_id() -> str { "@ferro/web-framework-dev@1" }
+
+pub struct FdevConfig {
+    pub bind_host: str,
+    pub port: u16,
+    pub allow_non_loopback: bool,
+}
+
+pub struct FdevEdge {
+    pub from_file: str,
+    pub to_route: str,
+}
+
+pub fn fdev_is_loopback_bind(host: str) -> bool {
+    host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+}
+
+priv fn fdev_has_bad_host_char(s: str) -> bool {
+    let i: u64 = 0u64
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        if c <= 0x20u8 || c >= 0x7fu8 { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+pub fn fdev_validate_config(cfg: FdevConfig) -> Result<bool, str> {
+    if cfg.port == 0u16 { return Result<bool, str>.Err("dev: port must be >= 1") }
+    if cfg.bind_host.len() == 0u64 || fdev_has_bad_host_char(cfg.bind_host) {
+        return Result<bool, str>.Err("dev: invalid bind_host")
+    }
+    if !cfg.allow_non_loopback && !fdev_is_loopback_bind(cfg.bind_host) {
+        return Result<bool, str>.Err("dev: non-loopback bind denied by default")
+    }
+    Result<bool, str>.Ok(true)
+}
+
+pub fn fdev_invalidated_routes(edges: Vec<FdevEdge>, changed_file: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0u64
+    while i < edges.len() {
+        if edges[i].from_file == changed_file {
+            let r: str = edges[i].to_route
+            let dup: bool = false
+            let k: u64 = 0u64
+            while k < out.len() {
+                if out[k] == r { dup = true; break }
+                k = k + 1u64
+            }
+            if !dup { out.push(r) }
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+// Encodes patches directly via rt_encode_patch_batch (eliminates raw JSON injection).
+pub fn fdev_hmr_frame(route: str, patches: Vec<RtPatch>) -> Result<str, str> {
+    if route.len() == 0u64 || route.byte(0u64) != 47u8 {
+        return Result<str, str>.Err("dev: HMR route must start with '/'")
+    }
+    let batch_json: str = match rt_encode_patch_batch(patches) {
+        .Ok(b) => b,
+        .Err(e) => return Result<str, str>.Err(e),
+    }
+    let rj: str = rt_json_quote(route)
+    let out: str = "{\"type\":\"hmr_update\",\"route\":${rj},\"payload\":${batch_json}}"
+    if out.len() > rt_max_batch_bytes() {
+        return Result<str, str>.Err("dev: HMR frame exceeds byte cap")
+    }
+    Result<str, str>.Ok(out)
+}
+
+test "framework_dev_loopback_guard_and_hmr" {
+    assert fdev_contract_id() == "@ferro/web-framework-dev@1"
+    assert match fdev_validate_config(FdevConfig { bind_host: "127.0.0.1", port: 3000u16, allow_non_loopback: false }) { .Ok(b) => b, .Err(_) => false }
+    assert match fdev_validate_config(FdevConfig { bind_host: "0.0.0.0", port: 3000u16, allow_non_loopback: false }) { .Err(_) => true, .Ok(_) => false }
+    assert match fdev_validate_config(FdevConfig { bind_host: "0.0.0.0", port: 3000u16, allow_non_loopback: true }) { .Ok(b) => b, .Err(_) => false }
+    assert match fdev_validate_config(FdevConfig { bind_host: "", port: 3000u16, allow_non_loopback: true }) { .Err(_) => true, .Ok(_) => false }
+    let edges: Vec<FdevEdge> = Vec.new()
+    edges.push(FdevEdge { from_file: "src/app.ferro", to_route: "/" })
+    edges.push(FdevEdge { from_file: "src/app.ferro", to_route: "/about" })
+    edges.push(FdevEdge { from_file: "src/app.ferro", to_route: "/" })
+    edges.push(FdevEdge { from_file: "src/other.ferro", to_route: "/x" })
+    let inv: Vec<str> = fdev_invalidated_routes(edges, "src/app.ferro")
+    assert inv.len() == 2u64 && inv[0] == "/" && inv[1] == "/about"
+    let ps: Vec<RtPatch> = Vec.new()
+    ps.push(RtPatch { kind: .SetText, target_id: "h1", attr_name: "", value: "reloaded" })
+    let frame: str = match fdev_hmr_frame("/", ps) { .Ok(s) => s, .Err(_) => "" }
+    assert frame.contains("\"type\":\"hmr_update\"") && frame.contains("\"value\":\"reloaded\"")
+}

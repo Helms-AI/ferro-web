@@ -1,0 +1,153 @@
+// Ferro Web Framework Build — normalized route graph validator, content-hashed manifest & strict output-path guard.
+namespace web.framework.build;
+
+pub fn fbuild_contract_id() -> str { "@ferro/web-framework-build@1" }
+
+pub struct FbuildAsset {
+    pub rel_path: str,
+    pub sha256_hex: str,
+    pub size_bytes: u64,
+}
+
+pub struct FbuildPlan {
+    pub ssg_count: u64,
+    pub ssr_count: u64,
+    pub streaming_count: u64,
+    pub island_count: u64,
+    pub live_count: u64,
+    pub spa_count: u64,
+    pub assets: Vec<FbuildAsset>,
+}
+
+pub fn fbuild_is_safe_out_path(path: str) -> bool {
+    let n: u64 = path.len()
+    if n == 0u64 { return false }
+    if path.byte(0u64) == 47u8 || path.byte(n - 1u64) == 47u8 { return false }
+    let i: u64 = 0u64
+    let seg_start: u64 = 0u64
+    while i <= n {
+        if i == n || path.byte(i) == 47u8 {
+            let slen: u64 = i - seg_start
+            if slen == 0u64 { return false }
+            // Reject dotfiles (., .., .env, .git, etc.)
+            if path.byte(seg_start) == 46u8 { return false }
+            seg_start = i + 1u64
+        } else {
+            let c: u8 = path.byte(i)
+            // Reject NUL, CTLs, DEL, backslash, colon, and percent-encoded traversal chars
+            if c <= 0x1fu8 || c == 0x7fu8 || c == 92u8 || c == 58u8 || c == 37u8 { return false }
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn fbuild_norm_route(path: str) -> str {
+    let n: u64 = path.len()
+    while n > 1u64 && path.byte(n - 1u64) == 47u8 { n = n - 1u64 }
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < n { out.push_byte(path.byte(i)); i = i + 1u64 }
+    out
+}
+
+pub fn fbuild_validate_routes(routes: Vec<FwRoute>) -> Result<bool, str> {
+    let norms: Vec<str> = Vec.new()
+    let i: u64 = 0u64
+    while i < routes.len() {
+        let r: FwRoute = routes[i]
+        if fhttp_is_dotfile_or_traversal(r.path) {
+            return Result<bool, str>.Err("build: unsafe route path")
+        }
+        let nr: str = fbuild_norm_route(r.path)
+        let j: u64 = 0u64
+        while j < norms.len() {
+            if norms[j] == nr {
+                return Result<bool, str>.Err("build: duplicate route path")
+            }
+            j = j + 1u64
+        }
+        norms.push(nr)
+        i = i + 1u64
+    }
+    Result<bool, str>.Ok(true)
+}
+
+pub fn fbuild_plan_production(routes: Vec<FwRoute>, asset_paths: Vec<str>, asset_bodies: Vec<str>) -> Result<FbuildPlan, str> {
+    let _vr: bool = match fbuild_validate_routes(routes) { .Ok(v) => v, .Err(e) => return Result<FbuildPlan, str>.Err(e) }
+    if asset_paths.len() != asset_bodies.len() {
+        return Result<FbuildPlan, str>.Err("build: asset path/body length mismatch")
+    }
+    let ssg_c: u64 = 0u64
+    let ssr_c: u64 = 0u64
+    let str_c: u64 = 0u64
+    let isl_c: u64 = 0u64
+    let liv_c: u64 = 0u64
+    let spa_c: u64 = 0u64
+    let ri: u64 = 0u64
+    while ri < routes.len() {
+        match routes[ri].mode {
+            .Ssg => { ssg_c = ssg_c + 1u64 },
+            .Ssr => { ssr_c = ssr_c + 1u64 },
+            .StreamingSsr => { str_c = str_c + 1u64 },
+            .Islands => { isl_c = isl_c + 1u64 },
+            .Live => { liv_c = liv_c + 1u64 },
+            .Spa => { spa_c = spa_c + 1u64 },
+        }
+        ri = ri + 1u64
+    }
+    let assets: Vec<FbuildAsset> = Vec.new()
+    let ai: u64 = 0u64
+    while ai < asset_paths.len() {
+        let ap: str = asset_paths[ai]
+        if !fbuild_is_safe_out_path(ap) {
+            return Result<FbuildPlan, str>.Err("build: unsafe asset output path")
+        }
+        let di: u64 = 0u64
+        while di < assets.len() {
+            if assets[di].rel_path == ap {
+                return Result<FbuildPlan, str>.Err("build: duplicate asset path")
+            }
+            di = di + 1u64
+        }
+        let body: str = asset_bodies[ai]
+        assets.push(FbuildAsset {
+            rel_path: ap,
+            sha256_hex: sha256_hex(body),
+            size_bytes: body.len(),
+        })
+        ai = ai + 1u64
+    }
+    Result<FbuildPlan, str>.Ok(FbuildPlan {
+        ssg_count: ssg_c, ssr_count: ssr_c, streaming_count: str_c,
+        island_count: isl_c, live_count: liv_c, spa_count: spa_c, assets: assets,
+    })
+}
+
+test "framework_build_manifest_dedup_and_path_guards" {
+    assert fbuild_contract_id() == "@ferro/web-framework-build@1"
+    let rs: Vec<FwRoute> = Vec.new()
+    rs.push(FwRoute { path: "/", mode: .Ssg, title: "Home" })
+    rs.push(FwRoute { path: "/live", mode: .Live, title: "Live" })
+    rs.push(FwRoute { path: "/counter", mode: .Islands, title: "Counter" })
+    let aps: Vec<str> = Vec.new()
+    aps.push("assets/app.css")
+    let abs: Vec<str> = Vec.new()
+    abs.push("body{margin:0}")
+    let plan: FbuildPlan = match fbuild_plan_production(rs, aps, abs) {
+        .Ok(p) => p,
+        .Err(_) => FbuildPlan { ssg_count: 0u64, ssr_count: 0u64, streaming_count: 0u64, island_count: 0u64, live_count: 0u64, spa_count: 0u64, assets: Vec.new() },
+    }
+    assert plan.ssg_count == 1u64 && plan.live_count == 1u64 && plan.island_count == 1u64 && plan.assets[0].sha256_hex.len() == 64u64
+    // Reject trailing-slash dupes, traversal routes, dotfiles, encoded traversal, duplicate assets
+    let dup: Vec<FwRoute> = Vec.new()
+    dup.push(FwRoute { path: "/dup", mode: .Ssg, title: "A" })
+    dup.push(FwRoute { path: "/dup/", mode: .Ssr, title: "B" })
+    assert match fbuild_validate_routes(dup) { .Err(_) => true, .Ok(_) => false }
+    let dup_a: Vec<str> = Vec.new()
+    dup_a.push("a.js"); dup_a.push("a.js")
+    let dup_b: Vec<str> = Vec.new()
+    dup_b.push("1"); dup_b.push("2")
+    assert match fbuild_plan_production(Vec.new(), dup_a, dup_b) { .Err(_) => true, .Ok(_) => false }
+    assert !fbuild_is_safe_out_path("../evil.js") && !fbuild_is_safe_out_path(".env") && !fbuild_is_safe_out_path("/etc/passwd") && !fbuild_is_safe_out_path("a\\b.js") && !fbuild_is_safe_out_path("%2e%2e/x")
+}

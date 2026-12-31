@@ -1,0 +1,16 @@
+/// `web.framework`: unified web framework core (SSG, SSR, Streaming SSR, Islands, Live, SPA)
+/// (`@ferro/web-framework@1`).
+Package {
+    name: "web.framework"
+    src: "."
+    version: "0.2.0"
+    caps: []
+    deps: [
+        Dep { name: "web.framework.ui" },
+        Dep { name: "web.framework.slots" },
+        Dep { name: "web.framework.runtime" },
+        Dep { name: "web.framework.sync" },
+        Dep { name: "web.framework.http" },
+        Dep { name: "web.connectors" }
+    ]
+}

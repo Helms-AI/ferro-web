@@ -1,0 +1,205 @@
+// Ferro Web Framework Core — unified SSG, SSR, Streaming SSR, Islands, Live & SPA modes.
+namespace web.framework;
+
+pub fn fw_contract_id() -> str { "@ferro/web-framework@1" }
+pub fn fw_max_stream_bytes() -> u64 { 1048576u64 }
+pub fn fw_max_suspense_slots() -> u64 { 64u64 }
+
+pub enum FwRenderMode {
+    Ssg,
+    Ssr,
+    StreamingSsr,
+    Islands,
+    Live,
+    Spa,
+}
+
+pub struct FwRoute {
+    pub path: str,
+    pub mode: FwRenderMode,
+    pub title: str,
+}
+
+pub struct FwSsgArtifact {
+    pub path: str,
+    pub html: str,
+    pub sha256_digest: str,
+}
+
+pub struct FwStreamChunk {
+    pub seq: u64,
+    pub suspense_id: u64,
+    pub html: str,
+}
+
+pub struct FwStreamPlan {
+    pub chunks: Vec<FwStreamChunk>,
+    pub total_bytes: u64,
+}
+
+priv fn fw_u64_to_str(v: u64) -> str {
+    if v == 0u64 { return "0" }
+    let digits: Vec<u8> = Vec.new()
+    let x: u64 = v
+    while x > 0u64 {
+        digits.push((48u64 + (x % 10u64)).to_u8())
+        x = x / 10u64
+    }
+    let out: str = ""
+    let i: u64 = digits.len()
+    while i > 0u64 {
+        i = i - 1u64
+        out.push_byte(digits[i])
+    }
+    out
+}
+
+pub fn fw_mode_str(m: FwRenderMode) -> str {
+    match m {
+        .Ssg => "ssg",
+        .Ssr => "ssr",
+        .StreamingSsr => "streaming_ssr",
+        .Islands => "islands",
+        .Live => "live",
+        .Spa => "spa",
+    }
+}
+
+pub fn fw_render_ssr_page(title: str, slots: SlotMap, body_node: UiNode) -> Result<str, str> {
+    let safe_title: str = ui_escape_html(title)
+    let hdr: str = slot_render(slots, "header", "")
+    let ftr: str = slot_render(slots, "footer", "")
+    let body_html: str = match ui_render(body_node) { .Ok(v) => v, .Err(e) => return Result<str, str>.Err(e) }
+    let out: str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>${safe_title}</title></head><body><header>${hdr}</header><main>${body_html}</main><footer>${ftr}</footer></body></html>"
+    if out.len() > fw_max_stream_bytes() {
+        return Result<str, str>.Err("framework: SSR page exceeds byte cap")
+    }
+    Result<str, str>.Ok(out)
+}
+
+pub fn fw_render_ssg(path: str, title: str, slots: SlotMap, body_node: UiNode) -> Result<FwSsgArtifact, str> {
+    if fhttp_is_dotfile_or_traversal(path) {
+        return Result<FwSsgArtifact, str>.Err("framework: unsafe SSG route path")
+    }
+    let html: str = match fw_render_ssr_page(title, slots, body_node) { .Ok(v) => v, .Err(e) => return Result<FwSsgArtifact, str>.Err(e) }
+    let digest: str = sha256_hex(html)
+    Result<FwSsgArtifact, str>.Ok(FwSsgArtifact { path: path, html: html, sha256_digest: digest })
+}
+
+// Requires a safe UiNode shell (no raw HTML injection sink).
+pub fn fw_stream_plan_new(shell_node: UiNode) -> Result<FwStreamPlan, str> {
+    let shell_html: str = match ui_render(shell_node) {
+        .Ok(h) => h,
+        .Err(e) => return Result<FwStreamPlan, str>.Err(e),
+    }
+    if shell_html.len() > fw_max_stream_bytes() {
+        return Result<FwStreamPlan, str>.Err("framework: stream shell exceeds byte cap")
+    }
+    let chunks: Vec<FwStreamChunk> = Vec.new()
+    chunks.push(FwStreamChunk { seq: 0u64, suspense_id: 0u64, html: shell_html })
+    Result<FwStreamPlan, str>.Ok(FwStreamPlan { chunks: chunks, total_bytes: shell_html.len() })
+}
+
+pub fn fw_stream_push_suspense(mut plan: FwStreamPlan, suspense_id: u64, resolved_node: UiNode) -> Result<bool, str> {
+    if plan.chunks.len() > fw_max_suspense_slots() {
+        return Result<bool, str>.Err("framework: too many suspense chunks")
+    }
+    let body: str = match ui_render(resolved_node) { .Ok(v) => v, .Err(e) => return Result<bool, str>.Err(e) }
+    let id_s: str = fw_u64_to_str(suspense_id)
+    let chunk_html: str = "<template id=\"ferro-s-${id_s}\">${body}</template>"
+    if plan.total_bytes > fw_max_stream_bytes() || chunk_html.len() > fw_max_stream_bytes() - plan.total_bytes {
+        return Result<bool, str>.Err("framework: stream byte budget exceeded")
+    }
+    let seq: u64 = plan.chunks.len()
+    plan.chunks.push(FwStreamChunk { seq: seq, suspense_id: suspense_id, html: chunk_html })
+    plan.total_bytes = plan.total_bytes + chunk_html.len()
+    Result<bool, str>.Ok(true)
+}
+
+pub fn fw_render_island_page(title: str, island_name: str, props_json: str, fallback_node: UiNode) -> Result<str, str> {
+    let marker: str = match rt_island_marker(island_name, props_json, fallback_node) { .Ok(v) => v, .Err(e) => return Result<str, str>.Err(e) }
+    let safe_title: str = ui_escape_html(title)
+    let out: str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>${safe_title}</title></head><body>${marker}</body></html>"
+    if out.len() > fw_max_stream_bytes() {
+        return Result<str, str>.Err("framework: island page exceeds byte cap")
+    }
+    Result<str, str>.Ok(out)
+}
+
+pub fn fw_live_tick_patches(doc: SyncDoc, since_rev: u64) -> Result<str, str> {
+    // Pulls current winning entries only (stale overwritten ops never clobber DOM).
+    let ops: Vec<SyncOp> = sync_doc_pull_since(doc, since_rev)
+    let patches: Vec<RtPatch> = Vec.new()
+    let i: u64 = 0u64
+    while i < ops.len() {
+        let op: SyncOp = ops[i]
+        if op.deleted {
+            patches.push(RtPatch { kind: .Remove, target_id: op.key, attr_name: "", value: "" })
+        } else {
+            patches.push(RtPatch { kind: .SetText, target_id: op.key, attr_name: "", value: op.value })
+        }
+        i = i + 1u64
+    }
+    rt_encode_patch_batch(patches)
+}
+
+pub fn fw_spa_manifest_json(routes: Vec<FwRoute>) -> Result<str, str> {
+    let cap: u64 = fw_max_stream_bytes()
+    let out: str = "{\"schema_version\":1,\"mode\":\"spa\",\"routes\":["
+    let i: u64 = 0u64
+    while i < routes.len() {
+        let r: FwRoute = routes[i]
+        if fhttp_is_dotfile_or_traversal(r.path) {
+            return Result<str, str>.Err("framework: unsafe SPA route path")
+        }
+        let item: str = ""
+        if i > 0u64 { item.push(",") }
+        let pj: str = rt_json_quote(r.path)
+        let mj: str = rt_json_quote(fw_mode_str(r.mode))
+        let tj: str = rt_json_quote(r.title)
+        item.push("{\"path\":${pj},\"mode\":${mj},\"title\":${tj}}")
+        if out.len() + 2u64 > cap || item.len() > cap - out.len() - 2u64 {
+            return Result<str, str>.Err("framework: SPA manifest exceeds byte cap")
+        }
+        out.push(item)
+        i = i + 1u64
+    }
+    out.push("]}")
+    Result<str, str>.Ok(out)
+}
+
+test "framework_all_six_render_modes" {
+    assert fw_contract_id() == "@ferro/web-framework@1"
+    let slots: SlotMap = slot_map_new()
+    let _sh: bool = match slot_map_set_text(mut slots, "header", "Ferro <Web>") { .Ok(b) => b, .Err(_) => false }
+    let ks: Vec<UiNode> = Vec.new()
+    ks.push(ui_text("Hello"))
+    let node: UiNode = ui_elem("p", Vec.new(), ks)
+    let ssg: FwSsgArtifact = match fw_render_ssg("/about", "About <Ferro>", slots, node) {
+        .Ok(v) => v,
+        .Err(_) => FwSsgArtifact { path: "", html: "", sha256_digest: "" },
+    }
+    assert ssg.sha256_digest.len() == 64u64 && ssg.html.contains("Ferro &lt;Web&gt;") && ssg.html.contains("About &lt;Ferro&gt;")
+    assert match fw_render_ssg("/../secret", "Bad", slot_map_new(), ui_text("x")) { .Err(_) => true, .Ok(_) => false }
+    // Streaming SSR (UiNode shell)
+    let plan: FwStreamPlan = match fw_stream_plan_new(ui_elem("div", Vec.new(), Vec.new())) {
+        .Ok(p) => p,
+        .Err(_) => FwStreamPlan { chunks: Vec.new(), total_bytes: 0u64 },
+    }
+    assert match fw_stream_push_suspense(mut plan, 1u64, ui_text("<ok>")) { .Ok(b) => b, .Err(_) => false }
+    assert plan.chunks.len() == 2u64 && plan.chunks[1].html.contains("&lt;ok&gt;")
+    // Islands
+    let isl: str = match fw_render_island_page("Counter", "counter", "{\"n\":1}", ui_text("1")) { .Ok(s) => s, .Err(_) => "" }
+    assert isl.contains("data-ferro-island=\"counter\"")
+    // Live
+    let d: SyncDoc = sync_doc_new(1u64)
+    let _op: bool = match sync_doc_set(mut d, "badge_1", "ready") { .Ok(_) => true, .Err(_) => false }
+    let live_j: str = match fw_live_tick_patches(d, 0u64) { .Ok(s) => s, .Err(_) => "" }
+    assert live_j.contains("\"op\":\"set_text\"") && live_j.contains("badge_1")
+    // SPA
+    let rs: Vec<FwRoute> = Vec.new()
+    rs.push(FwRoute { path: "/", mode: .Ssg, title: "Home" })
+    rs.push(FwRoute { path: "/app", mode: .Spa, title: "App" })
+    let spa: str = match fw_spa_manifest_json(rs) { .Ok(s) => s, .Err(_) => "" }
+    assert spa.contains("\"mode\":\"spa\"") && spa.contains("\"path\":\"/app\"")
+}

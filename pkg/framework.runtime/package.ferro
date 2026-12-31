@@ -1,0 +1,12 @@
+/// `web.framework.runtime`: minimal island hydration & live-patch wire codec
+/// (`@ferro/web-framework-runtime@1`).
+Package {
+    name: "web.framework.runtime"
+    src: "."
+    version: "0.2.0"
+    caps: []
+    deps: [
+        Dep { name: "web.connectors" },
+        Dep { name: "web.framework.ui" }
+    ]
+}

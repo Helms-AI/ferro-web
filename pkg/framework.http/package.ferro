@@ -1,0 +1,9 @@
+/// `web.framework.http`: typed HTTP router, dotfile guard, header safety & redirect scrubber
+/// (`@ferro/web-framework-http@1`).
+Package {
+    name: "web.framework.http"
+    src: "."
+    version: "0.2.0"
+    caps: []
+    deps: []
+}
