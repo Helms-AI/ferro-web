@@ -17,4 +17,5 @@ jobs:
       ferro-version: "0.3.0"
       version-file: pkg/connectors/version.ferro
       pure-ferro-dirs: pkg
+      smoke-cmd: "swift test --package-path hosts/swift"
       workflows-ref: v1.2.0

@@ -1,0 +1,52 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "FerroWebConnectors",
+    platforms: [
+        .macOS(.v14),
+    ],
+    products: [
+        .library(name: "FerroWebConnectorsKit", targets: ["FerroWebConnectorsKit"]),
+        .library(name: "FerroWebConnectorsOAuth", targets: ["FerroWebConnectorsOAuth"]),
+        .library(name: "FerroWebConnectorsMobbin", targets: ["FerroWebConnectorsMobbin"]),
+        .library(name: "FerroWebConnectorsUI", targets: ["FerroWebConnectorsUI"]),
+    ],
+    targets: [
+        .target(
+            name: "FerroWebConnectorsKit"
+        ),
+        .target(
+            name: "FerroWebConnectorsOAuth",
+            dependencies: ["FerroWebConnectorsKit"]
+        ),
+        .target(
+            name: "FerroWebConnectorsMobbin",
+            dependencies: ["FerroWebConnectorsKit"]
+        ),
+        .target(
+            name: "FerroWebConnectorsUI",
+            dependencies: [
+                "FerroWebConnectorsKit",
+                "FerroWebConnectorsOAuth",
+                "FerroWebConnectorsMobbin",
+            ]
+        ),
+        .testTarget(
+            name: "FerroWebConnectorsKitTests",
+            dependencies: ["FerroWebConnectorsKit"]
+        ),
+        .testTarget(
+            name: "FerroWebConnectorsOAuthTests",
+            dependencies: ["FerroWebConnectorsOAuth", "FerroWebConnectorsKit"]
+        ),
+        .testTarget(
+            name: "FerroWebConnectorsMobbinTests",
+            dependencies: ["FerroWebConnectorsMobbin", "FerroWebConnectorsKit"]
+        ),
+        .testTarget(
+            name: "FerroWebConnectorsUITests",
+            dependencies: ["FerroWebConnectorsUI", "FerroWebConnectorsKit", "FerroWebConnectorsOAuth", "FerroWebConnectorsMobbin"]
+        ),
+    ]
+)

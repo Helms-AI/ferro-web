@@ -1,0 +1,15 @@
+// Ferro Web Connectors Mobbin — Tests (`web.connectors.mobbin`).
+namespace web.connectors.mobbin;
+
+test "mobbin_adapter_builds_typed_search_payload" {
+    let ad: MobbinAdapter = MobbinAdapter.new("acct_mobbin_work_1", MobbinTransportMode.McpBridge)
+    let payload: str = ad.build_search_payload_json(MobbinSearchQuery {
+        query: "onboarding checklist",
+        platform: MobbinPlatform.Web,
+        limit: 8u32,
+    })
+    assert payload.contains("\"platform\":\"web\"")
+    assert payload.contains("\"transport\":\"mcp_bridge\"")
+    assert payload.contains("\"limit\":8")
+    assert !looks_like_secret(payload)
+}

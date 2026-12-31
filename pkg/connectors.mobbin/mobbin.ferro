@@ -1,0 +1,57 @@
+// Ferro Web Connectors Mobbin — Typed Screens, Flows & Collections Contracts.
+namespace web.connectors.mobbin;
+
+@derive(Copy)
+pub enum MobbinPlatform { Ios, Web, Android }
+pub fn mobbin_platform_str(p: MobbinPlatform) -> str {
+    match p { .Ios => "ios", .Web => "web", .Android => "android" }
+}
+
+@derive(Copy)
+pub enum MobbinTransportMode { McpBridge, OAuthLease }
+pub fn mobbin_transport_str(m: MobbinTransportMode) -> str {
+    match m { .McpBridge => "mcp_bridge", .OAuthLease => "oauth_lease" }
+}
+
+pub struct MobbinScreen {
+    pub screen_id: str,
+    pub app_name: str,
+    pub title: str,
+    pub platform: MobbinPlatform,
+    pub image_url: str,
+}
+
+pub struct MobbinFlow {
+    pub flow_id: str,
+    pub app_name: str,
+    pub title: str,
+    pub screen_count: u32,
+}
+
+pub struct MobbinCollection {
+    pub collection_id: str,
+    pub name: str,
+    pub item_count: u32,
+}
+
+pub struct MobbinSearchQuery {
+    pub query: str,
+    pub platform: MobbinPlatform,
+    pub limit: u32,
+}
+
+pub struct MobbinAdapter {
+    pub account_handle_id: str,
+    pub mode: MobbinTransportMode,
+}
+
+pub fn MobbinAdapter.new(account_handle_id: str, mode: MobbinTransportMode) -> MobbinAdapter {
+    MobbinAdapter { account_handle_id: account_handle_id, mode: mode }
+}
+
+impl MobbinAdapter {
+    pub fn build_search_payload_json(self, q: MobbinSearchQuery) -> str {
+        let lim: u32 = if q.limit == 0u32 { 12u32 } else { q.limit }
+        "{\"query\":\"${json_escape(q.query)}\",\"platform\":\"${mobbin_platform_str(q.platform)}\",\"limit\":${lim},\"transport\":\"${mobbin_transport_str(self.mode)}\",\"account_handle_id\":\"${json_escape(self.account_handle_id)}\"}"
+    }
+}

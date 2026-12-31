@@ -1,0 +1,671 @@
+// Ferro Web Connectors OAuth — Sans-I/O OAuth 2.1 Engine (@ferro/web-connectors-oauth@1).
+// Implements RFC 9728, RFC 8414 / OIDC Discovery 1.0, RFC 7591 DCR, RFC 7636 PKCE S256,
+// RFC 9207 `iss` + constant-time `state`, RFC 8252 hardened loopback, RFC 8628 Device Flow,
+// and OIDC Workload Identity contracts with Blood `pkg/mcp/oauth` parity.
+namespace web.connectors.oauth;
+
+priv fn str_slice(s: str, start: u64, end: u64) -> str {
+    let out: str = ""
+    let i: u64 = start
+    let n: u64 = s.len()
+    let lim: u64 = if end < n { end } else { n }
+    while i < lim {
+        out.push_byte(s.byte(i))
+        i = i + 1u64
+    }
+    out
+}
+
+priv fn has_ctrl_chars(s: str) -> bool {
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b < 32u8 || b == 127u8 { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn str_trim_trailing_slashes(s: str) -> str {
+    let end: u64 = s.len()
+    while end > 0u64 && s.byte(end - 1u64) == 47u8 {
+        end = end - 1u64
+    }
+    str_slice(s, 0u64, end)
+}
+
+priv fn starts_with_str(s: str, prefix: str) -> bool {
+    if prefix.len() > s.len() { return false }
+    let i: u64 = 0u64
+    while i < prefix.len() {
+        if s.byte(i) != prefix.byte(i) { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn to_ascii_lower(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b >= 65u8 && b <= 90u8 { out.push_byte(b + 32u8) } else { out.push_byte(b) }
+        i = i + 1u64
+    }
+    out
+}
+
+pub struct ParsedUrl {
+    pub scheme: str,
+    pub host: str,
+    pub origin: str,
+    pub path: str,
+    pub query: str,
+    pub has_fragment: bool,
+    pub has_userinfo: bool,
+    pub is_loopback: bool,
+}
+
+@noinline
+pub fn is_loopback_host(host: str) -> bool {
+    let h: str = to_ascii_lower(host)
+    h == "localhost" || h == "127.0.0.1" || h == "[::1]"
+}
+
+@noinline
+pub fn parse_oauth_url(raw: str, allow_loopback_http: bool) -> Result<ParsedUrl, str> {
+    if raw.len() == 0u64 || has_ctrl_chars(raw) {
+        return Result<ParsedUrl, str>.Err("invalid URL: empty or contains control characters")
+    }
+    let scheme_end: u64 = raw.find("://")
+    if scheme_end >= raw.len() {
+        return Result<ParsedUrl, str>.Err("invalid URL: missing scheme")
+    }
+    let scheme: str = to_ascii_lower(str_slice(raw, 0u64, scheme_end))
+    if scheme != "https" && scheme != "http" {
+        return Result<ParsedUrl, str>.Err("invalid URL scheme: expected https or loopback http")
+    }
+    let rest_start: u64 = scheme_end + 3u64
+    let n: u64 = raw.len()
+    let has_fragment: bool = false
+    let frag_pos: u64 = raw.find("#")
+    let end_no_frag: u64 = n
+    if frag_pos < n {
+        has_fragment = true
+        end_no_frag = frag_pos
+    }
+    let p: u64 = rest_start
+    while p < end_no_frag && raw.byte(p) != 47u8 && raw.byte(p) != 63u8 {
+        p = p + 1u64
+    }
+    let authority: str = str_slice(raw, rest_start, p)
+    let has_userinfo: bool = authority.contains("@")
+    if has_userinfo {
+        return Result<ParsedUrl, str>.Err("invalid URL: userinfo is forbidden")
+    }
+    if authority.len() == 0u64 {
+        return Result<ParsedUrl, str>.Err("invalid URL: missing host")
+    }
+    let host_part: str = authority
+    if authority.byte(0u64) == 91u8 {
+        let rb: u64 = authority.find("]")
+        if rb < authority.len() { host_part = str_slice(authority, 0u64, rb + 1u64) }
+    } else {
+        let colon: u64 = authority.find(":")
+        if colon < authority.len() { host_part = str_slice(authority, 0u64, colon) }
+    }
+    let loop_host: bool = is_loopback_host(host_part)
+    if scheme == "http" && (!allow_loopback_http || !loop_host) {
+        return Result<ParsedUrl, str>.Err("non-HTTPS URL rejected for non-loopback host")
+    }
+    let norm_auth: str = to_ascii_lower(authority)
+    if scheme == "https" && str_slice(norm_auth, if norm_auth.len() >= 4u64 { norm_auth.len() - 4u64 } else { 0u64 }, norm_auth.len()) == ":443" {
+        norm_auth = str_slice(norm_auth, 0u64, norm_auth.len() - 4u64)
+    } else if scheme == "http" && str_slice(norm_auth, if norm_auth.len() >= 3u64 { norm_auth.len() - 3u64 } else { 0u64 }, norm_auth.len()) == ":80" {
+        norm_auth = str_slice(norm_auth, 0u64, norm_auth.len() - 3u64)
+    }
+    let origin: str = "${scheme}://${norm_auth}"
+    let q_pos: u64 = end_no_frag
+    let qi: u64 = p
+    while qi < end_no_frag {
+        if raw.byte(qi) == 63u8 { q_pos = qi; break }
+        qi = qi + 1u64
+    }
+    let path: str = str_slice(raw, p, q_pos)
+    let query: str = if q_pos < end_no_frag { str_slice(raw, q_pos + 1u64, end_no_frag) } else { "" }
+    Result<ParsedUrl, str>.Ok(ParsedUrl {
+        scheme: scheme,
+        host: to_ascii_lower(host_part),
+        origin: origin,
+        path: path,
+        query: query,
+        has_fragment: has_fragment,
+        has_userinfo: false,
+        is_loopback: loop_host,
+    })
+}
+
+// ---- RFC 8707 Canonical Resource URI ----
+
+pub fn canonical_resource_uri(resource_url: str) -> Result<str, str> {
+    match parse_oauth_url(resource_url, true) {
+        .Err(e) => Result<str, str>.Err(e),
+        .Ok(u) => {
+            let out: str = u.origin
+            if u.path.len() > 0u64 && u.path != "/" {
+                out.push(u.path)
+            }
+            if u.query.len() > 0u64 {
+                out.push("?")
+                out.push(u.query)
+            }
+            Result<str, str>.Ok(out)
+        },
+    }
+}
+
+// ---- RFC 9728 Protected Resource Metadata Discovery ----
+
+pub struct MetadataCandidate {
+    pub url: str,
+    pub expected_resource: str,
+}
+
+pub struct ProtectedResourceMetadata {
+    pub resource: str,
+    pub authorization_servers: Vec<str>,
+    pub scopes_supported: Vec<str>,
+}
+
+pub fn protected_resource_metadata_candidates(resource_url: str) -> Result<Vec<MetadataCandidate>, str> {
+    match parse_oauth_url(resource_url, true) {
+        .Err(e) => Result<Vec<MetadataCandidate>, str>.Err(e),
+        .Ok(u) => {
+            let out: Vec<MetadataCandidate> = Vec.new()
+            let path: str = str_trim_trailing_slashes(u.path)
+            if path.len() > 0u64 {
+                out.push(MetadataCandidate {
+                    url: "${u.origin}/.well-known/oauth-protected-resource${path}",
+                    expected_resource: "${u.origin}${path}",
+                })
+            }
+            out.push(MetadataCandidate {
+                url: "${u.origin}/.well-known/oauth-protected-resource",
+                expected_resource: u.origin,
+            })
+            Result<Vec<MetadataCandidate>, str>.Ok(out)
+        },
+    }
+}
+
+pub fn parse_protected_resource_metadata(json: str, expected_resource: str) -> Result<ProtectedResourceMetadata, str> {
+    if json_has_duplicate_top_key(json) {
+        return Result<ProtectedResourceMetadata, str>.Err("duplicate top-level key in protected resource metadata")
+    }
+    let want_url_res: Result<ParsedUrl, str> = parse_oauth_url(expected_resource, true)
+    let want_url: ParsedUrl = match want_url_res { .Ok(u) => u, .Err(e) => return Result<ProtectedResourceMetadata, str>.Err(e) }
+    let want_canon: str = match canonical_resource_uri(expected_resource) { .Ok(s) => s, .Err(e) => return Result<ProtectedResourceMetadata, str>.Err(e) }
+    let raw_res: str = json_extract_str(json, "resource")
+    if raw_res.len() == 0u64 {
+        return Result<ProtectedResourceMetadata, str>.Err("missing resource field in protected resource metadata")
+    }
+    let got_url: ParsedUrl = match parse_oauth_url(raw_res, want_url.is_loopback) { .Ok(u) => u, .Err(e) => return Result<ProtectedResourceMetadata, str>.Err(e) }
+    if got_url.has_fragment {
+        return Result<ProtectedResourceMetadata, str>.Err("metadata resource must not contain a fragment")
+    }
+    let got_canon: str = match canonical_resource_uri(raw_res) { .Ok(s) => s, .Err(e) => return Result<ProtectedResourceMetadata, str>.Err(e) }
+    if got_canon != want_canon {
+        return Result<ProtectedResourceMetadata, str>.Err("protected resource mismatch against expected_resource")
+    }
+    let auth_servers: Vec<str> = json_extract_str_array(json, "authorization_servers")
+    if auth_servers.len() == 0u64 {
+        return Result<ProtectedResourceMetadata, str>.Err("missing or empty authorization_servers")
+    }
+    let i: u64 = 0u64
+    while i < auth_servers.len() {
+        match parse_oauth_url(auth_servers[i], want_url.is_loopback) {
+            .Err(e) => return Result<ProtectedResourceMetadata, str>.Err(e),
+            .Ok(_) => {},
+        }
+        i = i + 1u64
+    }
+    Result<ProtectedResourceMetadata, str>.Ok(ProtectedResourceMetadata {
+        resource: got_canon,
+        authorization_servers: auth_servers,
+        scopes_supported: json_extract_str_array(json, "scopes_supported"),
+    })
+}
+
+// ---- RFC 8414 / OIDC Discovery 1.0 Authorization Server Metadata ----
+
+pub struct AuthServerMetadata {
+    pub issuer: str,
+    pub authorization_endpoint: str,
+    pub token_endpoint: str,
+    pub registration_endpoint: str,
+    pub device_authorization_endpoint: str,
+    pub code_challenge_methods_supported: Vec<str>,
+    pub client_id_metadata_document_supported: bool,
+    pub authorization_response_iss_parameter_supported: bool,
+}
+
+pub fn auth_server_metadata_urls(issuer_url: str) -> Result<Vec<str>, str> {
+    match parse_oauth_url(issuer_url, true) {
+        .Err(e) => Result<Vec<str>, str>.Err(e),
+        .Ok(u) => {
+            let out: Vec<str> = Vec.new()
+            let path: str = str_trim_trailing_slashes(u.path)
+            if path.len() > 0u64 {
+                out.push("${u.origin}/.well-known/oauth-authorization-server${path}")
+                out.push("${u.origin}/.well-known/openid-configuration${path}")
+                out.push("${u.origin}${path}/.well-known/openid-configuration")
+            } else {
+                out.push("${u.origin}/.well-known/oauth-authorization-server")
+                out.push("${u.origin}/.well-known/openid-configuration")
+            }
+            Result<Vec<str>, str>.Ok(out)
+        },
+    }
+}
+
+pub fn parse_auth_server_metadata(json: str, expected_issuer: str) -> Result<AuthServerMetadata, str> {
+    if json_has_duplicate_top_key(json) {
+        return Result<AuthServerMetadata, str>.Err("duplicate top-level key in auth server metadata")
+    }
+    let exp_url: ParsedUrl = match parse_oauth_url(expected_issuer, true) { .Ok(u) => u, .Err(e) => return Result<AuthServerMetadata, str>.Err(e) }
+    let issuer: str = json_extract_str(json, "issuer")
+    if issuer != expected_issuer {
+        return Result<AuthServerMetadata, str>.Err("authorization server issuer mismatch")
+    }
+    let auth_ep: str = json_extract_str(json, "authorization_endpoint")
+    let tok_ep: str = json_extract_str(json, "token_endpoint")
+    if auth_ep.len() == 0u64 || tok_ep.len() == 0u64 {
+        return Result<AuthServerMetadata, str>.Err("missing authorization_endpoint or token_endpoint")
+    }
+    match parse_oauth_url(auth_ep, exp_url.is_loopback) { .Err(e) => return Result<AuthServerMetadata, str>.Err(e), .Ok(_) => {} }
+    match parse_oauth_url(tok_ep, exp_url.is_loopback) { .Err(e) => return Result<AuthServerMetadata, str>.Err(e), .Ok(_) => {} }
+    let methods: Vec<str> = json_extract_str_array(json, "code_challenge_methods_supported")
+    let has_s256: bool = false
+    let i: u64 = 0u64
+    while i < methods.len() {
+        if methods[i] == "S256" { has_s256 = true }
+        i = i + 1u64
+    }
+    if !has_s256 {
+        return Result<AuthServerMetadata, str>.Err("authorization server does not advertise PKCE S256")
+    }
+    Result<AuthServerMetadata, str>.Ok(AuthServerMetadata {
+        issuer: issuer,
+        authorization_endpoint: auth_ep,
+        token_endpoint: tok_ep,
+        registration_endpoint: json_extract_str(json, "registration_endpoint"),
+        device_authorization_endpoint: json_extract_str(json, "device_authorization_endpoint"),
+        code_challenge_methods_supported: methods,
+        client_id_metadata_document_supported: json_extract_bool(json, "client_id_metadata_document_supported", false),
+        authorization_response_iss_parameter_supported: json_extract_bool(json, "authorization_response_iss_parameter_supported", false),
+    })
+}
+
+// ---- RFC 7591 Dynamic Client Registration & Client Identity Selection ----
+
+@derive(Copy)
+pub enum ApplicationType { Native, Web }
+pub fn application_type_str(t: ApplicationType) -> str {
+    match t { .Native => "native", .Web => "web" }
+}
+
+@derive(Copy)
+pub enum ClientRegistrationMode { PreRegistered, Cimd, Dcr, Unavailable }
+
+pub fn select_client_registration_mode(
+    has_pre_registered: bool,
+    has_cimd_url: bool,
+    as_supports_cimd: bool,
+    registration_endpoint: str,
+    allow_dcr: bool,
+) -> ClientRegistrationMode {
+    if has_pre_registered { return ClientRegistrationMode.PreRegistered }
+    if has_cimd_url && as_supports_cimd { return ClientRegistrationMode.Cimd }
+    if allow_dcr && registration_endpoint.len() > 0u64 { return ClientRegistrationMode.Dcr }
+    ClientRegistrationMode.Unavailable
+}
+
+pub fn encode_dcr_request(client_name: str, redirect_uri: str, app_type: ApplicationType) -> str {
+    "{\"client_name\":\"${json_escape(client_name)}\",\"redirect_uris\":[\"${json_escape(redirect_uri)}\"],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\",\"application_type\":\"${application_type_str(app_type)}\"}"
+}
+
+pub struct DcrResponse {
+    pub client_id: str,
+    pub client_secret: str,
+    pub token_endpoint_auth_method: str,
+}
+
+pub fn parse_dcr_response(json: str) -> Result<DcrResponse, str> {
+    if json_has_duplicate_top_key(json) {
+        return Result<DcrResponse, str>.Err("duplicate top-level key in DCR response")
+    }
+    let cid: str = json_extract_str(json, "client_id")
+    if cid.len() == 0u64 {
+        return Result<DcrResponse, str>.Err("missing client_id in DCR response")
+    }
+    let method: str = json_extract_str(json, "token_endpoint_auth_method")
+    if method.len() == 0u64 { method = "none" }
+    Result<DcrResponse, str>.Ok(DcrResponse {
+        client_id: cid,
+        client_secret: json_extract_str(json, "client_secret"),
+        token_endpoint_auth_method: method,
+    })
+}
+
+// ---- RFC 7636 PKCE S256 & RFC 9207 Callback Validation ----
+
+pub struct PkcePair {
+    pub verifier: str,
+    pub challenge: str,
+    pub method: str,
+}
+
+pub fn pkce_from_entropy(entropy: [u8; 32]) -> PkcePair {
+    let verifier: str = base64url_encode_32(entropy)
+    let vb: Bytes = std.bytes.from_str(verifier)
+    let digest: [u8; 32] = std.hash.sha256(vb.view_of())
+    let challenge: str = base64url_encode_32(digest)
+    PkcePair { verifier: verifier, challenge: challenge, method: "S256" }
+}
+
+pub fn build_authorization_url(
+    authorization_endpoint: str,
+    client_id: str,
+    redirect_uri: str,
+    code_challenge: str,
+    state: str,
+    resource: str,
+    scope: str,
+) -> Result<str, str> {
+    match parse_oauth_url(authorization_endpoint, true) { .Err(e) => return Result<str, str>.Err(e), .Ok(_) => {} }
+    match parse_oauth_url(redirect_uri, true) { .Err(e) => return Result<str, str>.Err(e), .Ok(_) => {} }
+    let canon_res: str = match canonical_resource_uri(resource) { .Ok(s) => s, .Err(e) => return Result<str, str>.Err(e) }
+    if client_id.len() == 0u64 || code_challenge.len() == 0u64 || state.len() == 0u64 {
+        return Result<str, str>.Err("client_id, code_challenge, and state must be non-empty")
+    }
+    // Never inject `prompt=consent`.
+    let sep: str = if authorization_endpoint.contains("?") { "&" } else { "?" }
+    let out: str = "${authorization_endpoint}${sep}response_type=code"
+    out.push("&client_id="); out.push(percent_encode_component(client_id))
+    out.push("&redirect_uri="); out.push(percent_encode_component(redirect_uri))
+    out.push("&code_challenge="); out.push(percent_encode_component(code_challenge))
+    out.push("&code_challenge_method=S256")
+    out.push("&state="); out.push(percent_encode_component(state))
+    out.push("&resource="); out.push(percent_encode_component(canon_res))
+    if scope.len() > 0u64 {
+        out.push("&scope="); out.push(percent_encode_component(scope))
+    }
+    Result<str, str>.Ok(out)
+}
+
+pub struct ValidatedCallback {
+    pub code: str,
+    pub state_ok: bool,
+    pub issuer_ok: bool,
+    pub error: str,
+}
+
+@noinline
+priv fn extract_unique_query_param(query: str, target_key: str) -> Result<str, str> {
+    let found_val: str = ""
+    let found: bool = false
+    let n: u64 = query.len()
+    let i: u64 = 0u64
+    while i < n {
+        let end: u64 = i
+        while end < n && query.byte(end) != 38u8 { end = end + 1u64 }
+        let pair: str = str_slice(query, i, end)
+        let eq: u64 = pair.find("=")
+        let k: str = if eq < pair.len() { str_slice(pair, 0u64, eq) } else { pair }
+        let v: str = if eq < pair.len() { str_slice(pair, eq + 1u64, pair.len()) } else { "" }
+        if k == target_key {
+            if found {
+                return Result<str, str>.Err("duplicate query parameter: ${target_key}")
+            }
+            found = true
+            found_val = v
+        }
+        i = if end < n { end + 1u64 } else { n }
+    }
+    Result<str, str>.Ok(found_val)
+}
+
+// Strict ordering: duplicate parameter check -> constant-time `state` check -> exact RFC 9207 `iss`
+// check BEFORE surfacing `error` or `code`.
+pub fn validate_callback(
+    query: str,
+    expected_state: str,
+    expected_issuer: str,
+    require_iss: bool,
+) -> Result<ValidatedCallback, str> {
+    let state: str = match extract_unique_query_param(query, "state") { .Ok(v) => v, .Err(e) => return Result<ValidatedCallback, str>.Err(e) }
+    let code: str = match extract_unique_query_param(query, "code") { .Ok(v) => v, .Err(e) => return Result<ValidatedCallback, str>.Err(e) }
+    let iss: str = match extract_unique_query_param(query, "iss") { .Ok(v) => v, .Err(e) => return Result<ValidatedCallback, str>.Err(e) }
+    let err_param: str = match extract_unique_query_param(query, "error") { .Ok(v) => v, .Err(e) => return Result<ValidatedCallback, str>.Err(e) }
+
+    if state.len() == 0u64 || !ct_eq_str(state, expected_state) {
+        return Result<ValidatedCallback, str>.Err("oauth callback state mismatch (CSRF protection)")
+    }
+    if require_iss || iss.len() > 0u64 {
+        if iss != expected_issuer {
+            return Result<ValidatedCallback, str>.Err("oauth callback issuer mismatch (RFC 9207)")
+        }
+    }
+    if err_param.len() > 0u64 {
+        return Result<ValidatedCallback, str>.Ok(ValidatedCallback {
+            code: "",
+            state_ok: true,
+            issuer_ok: true,
+            error: err_param,
+        })
+    }
+    if code.len() == 0u64 {
+        return Result<ValidatedCallback, str>.Err("oauth callback missing code parameter")
+    }
+    Result<ValidatedCallback, str>.Ok(ValidatedCallback {
+        code: code,
+        state_ok: true,
+        issuer_ok: true,
+        error: "",
+    })
+}
+
+// ---- RFC 8252 Hardened Loopback Contract ----
+
+pub struct LoopbackPolicy {
+    pub preferred_host: str,
+    pub callback_ports: Vec<u16>,
+    pub single_use: bool,
+}
+
+pub fn LoopbackPolicy.default_ephemeral() -> LoopbackPolicy {
+    LoopbackPolicy {
+        preferred_host: "127.0.0.1",
+        callback_ports: Vec.new(),
+        single_use: true,
+    }
+}
+
+pub fn select_loopback_port(policy: LoopbackPolicy, ephemeral_port: u16) -> u16 {
+    if policy.callback_ports.len() > 0u64 {
+        return policy.callback_ports[0u64]
+    }
+    ephemeral_port
+}
+
+pub struct LoopbackSession {
+    pub consumed: bool,
+    pub redirect_uri: str,
+}
+
+pub fn LoopbackSession.new(port: u16) -> LoopbackSession {
+    let uri: str = "http://127.0.0.1:"
+    uri.push_u64(port.to_u64())
+    uri.push("/oauth/callback")
+    LoopbackSession { consumed: false, redirect_uri: uri }
+}
+
+impl LoopbackSession {
+    pub fn consume_once(mut self) -> Result<bool, str> {
+        if self.consumed {
+            return Result<bool, str>.Err("loopback callback already consumed (single-use violation)")
+        }
+        self.consumed = true
+        Result<bool, str>.Ok(true)
+    }
+}
+
+pub fn loopback_csp_header() -> str {
+    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+}
+
+priv fn escape_html(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b == 38u8 { out.push("&amp;") }
+        else if b == 60u8 { out.push("&lt;") }
+        else if b == 62u8 { out.push("&gt;") }
+        else if b == 34u8 { out.push("&quot;") }
+        else if b == 39u8 { out.push("&#39;") }
+        else { out.push_byte(b) }
+        i = i + 1u64
+    }
+    out
+}
+
+pub fn render_loopback_http_response(status_line: str, title: str, message: str) -> str {
+    let safe_t: str = escape_html(title)
+    let safe_m: str = escape_html(message)
+    let body: str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>${safe_t}</title></head><body><h1>${safe_t}</h1><p>${safe_m}</p></body></html>"
+    let len_str: str = ""
+    len_str.push_u64(body.len())
+    let csp: str = loopback_csp_header()
+    "HTTP/1.1 ${status_line}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: ${csp}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nContent-Length: ${len_str}\r\nConnection: close\r\n\r\n${body}"
+}
+
+// ---- RFC 8628 Device Authorization Flow ----
+
+pub struct DeviceAuthResponse {
+    pub device_code: str,
+    pub user_code: str,
+    pub verification_uri: str,
+    pub expires_in_secs: u64,
+    pub interval_secs: u64,
+}
+
+@derive(Copy)
+pub enum DevicePollState {
+    Authorized,
+    Pending,
+    SlowDown,
+    Denied,
+    Expired,
+    Failed,
+}
+
+pub fn parse_device_auth_response(json: str) -> Result<DeviceAuthResponse, str> {
+    if json_has_duplicate_top_key(json) {
+        return Result<DeviceAuthResponse, str>.Err("duplicate top-level key in device auth response")
+    }
+    let dc: str = json_extract_str(json, "device_code")
+    let uc: str = json_extract_str(json, "user_code")
+    let vu: str = json_extract_str(json, "verification_uri")
+    if dc.len() == 0u64 || uc.len() == 0u64 || vu.len() == 0u64 {
+        return Result<DeviceAuthResponse, str>.Err("missing required RFC 8628 device authorization fields")
+    }
+    match parse_oauth_url(vu, false) { .Err(e) => return Result<DeviceAuthResponse, str>.Err(e), .Ok(_) => {} }
+    let exp: u64 = json_extract_u64(json, "expires_in", 600u64)
+    let intv: u64 = json_extract_u64(json, "interval", 5u64)
+    Result<DeviceAuthResponse, str>.Ok(DeviceAuthResponse {
+        device_code: dc,
+        user_code: uc,
+        verification_uri: vu,
+        expires_in_secs: exp,
+        interval_secs: if intv == 0u64 { 5u64 } else { intv },
+    })
+}
+
+pub fn encode_device_token_poll_form(client_id: str, device_code: str) -> str {
+    "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&client_id=${percent_encode_component(client_id)}&device_code=${percent_encode_component(device_code)}"
+}
+
+pub fn classify_device_poll_error(error_code: str) -> DevicePollState {
+    if error_code == "authorization_pending" { return DevicePollState.Pending }
+    if error_code == "slow_down" { return DevicePollState.SlowDown }
+    if error_code == "access_denied" { return DevicePollState.Denied }
+    if error_code == "expired_token" { return DevicePollState.Expired }
+    DevicePollState.Failed
+}
+
+// ---- OIDC Workload Identity Contract (RFC 7523 JWT Bearer) ----
+
+pub struct WorkloadIdentityRequest {
+    pub issuer: str,
+    pub subject: str,
+    pub audience: str,
+    pub assertion_jwt: str,
+    pub expires_at_secs: u64,
+}
+
+pub fn validate_workload_identity(req: WorkloadIdentityRequest, expected_audience: str, now_secs: u64) -> Result<bool, str> {
+    match parse_oauth_url(req.issuer, false) { .Err(e) => return Result<bool, str>.Err(e), .Ok(_) => {} }
+    if req.subject.len() == 0u64 { return Result<bool, str>.Err("workload identity missing subject") }
+    if req.audience != expected_audience { return Result<bool, str>.Err("workload identity audience mismatch") }
+    if req.expires_at_secs <= now_secs { return Result<bool, str>.Err("workload identity assertion expired") }
+    if !req.assertion_jwt.contains(".") { return Result<bool, str>.Err("workload identity assertion malformed") }
+    Result<bool, str>.Ok(true)
+}
+
+pub fn encode_jwt_bearer_exchange_form(assertion_jwt: str, scope: str) -> str {
+    let out: str = "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion="
+    out.push(percent_encode_component(assertion_jwt))
+    if scope.len() > 0u64 {
+        out.push("&scope=")
+        out.push(percent_encode_component(scope))
+    }
+    out
+}
+
+// ---- Token Exchange / Refresh Forms & Lifecycle Policy ----
+
+@derive(Copy)
+pub enum TokenAction { UseCached, Refresh, Reauthorize }
+
+pub fn token_action(has_token: bool, expires_at_secs: u64, now_secs: u64, refresh_ahead_secs: u64, closing: bool) -> TokenAction {
+    if !has_token { return TokenAction.Reauthorize }
+    if closing { return TokenAction.UseCached }
+    if expires_at_secs == 0u64 { return TokenAction.UseCached }
+    if now_secs + refresh_ahead_secs >= expires_at_secs {
+        return TokenAction.Refresh
+    }
+    TokenAction.UseCached
+}
+
+pub fn encode_code_exchange_form(client_id: str, code: str, redirect_uri: str, code_verifier: str, resource: str) -> str {
+    let out: str = "grant_type=authorization_code"
+    out.push("&client_id="); out.push(percent_encode_component(client_id))
+    out.push("&code="); out.push(percent_encode_component(code))
+    out.push("&redirect_uri="); out.push(percent_encode_component(redirect_uri))
+    out.push("&code_verifier="); out.push(percent_encode_component(code_verifier))
+    if resource.len() > 0u64 {
+        out.push("&resource="); out.push(percent_encode_component(resource))
+    }
+    out
+}
+
+pub fn encode_refresh_form(client_id: str, refresh_token: str, resource: str) -> str {
+    let out: str = "grant_type=refresh_token"
+    out.push("&client_id="); out.push(percent_encode_component(client_id))
+    out.push("&refresh_token="); out.push(percent_encode_component(refresh_token))
+    if resource.len() > 0u64 {
+        out.push("&resource="); out.push(percent_encode_component(resource))
+    }
+    out
+}

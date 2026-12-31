@@ -1,0 +1,114 @@
+// Ferro Web Connectors MCP — Bridge Discovery & WWW-Authenticate Challenge Classification.
+namespace web.connectors.mcp;
+
+priv fn lower_ascii(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b >= 65u8 && b <= 90u8 { out.push_byte(b + 32u8) } else { out.push_byte(b) }
+        i = i + 1u64
+    }
+    out
+}
+
+pub struct McpServerEntry {
+    pub server_name: str,
+    pub transport: str,
+    pub endpoint_or_command: str,
+    pub authenticated: bool,
+}
+
+pub struct McpBridgeStrategy {
+    pub server_name: str,
+}
+
+pub fn McpBridgeStrategy.new(server_name: str) -> McpBridgeStrategy {
+    McpBridgeStrategy { server_name: server_name }
+}
+
+impl AuthStrategy for McpBridgeStrategy {
+    fn strategy_id(self) -> str { "mcp-bridge" }
+    fn auth_kind(self) -> AuthKind { AuthKind.McpBridge }
+    fn supports_refresh(self) -> bool { false }
+    fn auth_header_name(self) -> str { "Authorization" }
+}
+
+pub fn discover_matching_mcp_servers(
+    servers: Vec<McpServerEntry>,
+    mcp_match_hints: Vec<str>,
+) -> Vec<McpServerEntry> {
+    let matches: Vec<McpServerEntry> = Vec.new()
+    let i: u64 = 0u64
+    while i < servers.len() {
+        let srv: McpServerEntry = servers[i]
+        let hay: str = lower_ascii(srv.server_name)
+        let matched: bool = false
+        let j: u64 = 0u64
+        while j < mcp_match_hints.len() {
+            let hint: str = lower_ascii(mcp_match_hints[j])
+            if hint.len() > 0u64 && hay.contains(hint) {
+                matched = true
+                break
+            }
+            j = j + 1u64
+        }
+        if matched {
+            matches.push(srv)
+        }
+        i = i + 1u64
+    }
+    matches
+}
+
+@derive(Copy)
+pub enum McpAuthTrigger {
+    None,
+    Unauthorized,
+    InsufficientScope,
+}
+
+priv fn extract_quoted_param(header: str, name: str) -> str {
+    let pat: str = "${name}=\""
+    let pos: u64 = header.find(pat)
+    if pos >= header.len() { return "" }
+    let i: u64 = pos + pat.len()
+    let out: str = ""
+    while i < header.len() && header.byte(i) != 34u8 {
+        out.push_byte(header.byte(i))
+        i = i + 1u64
+    }
+    out
+}
+
+pub struct BearerChallengeInfo {
+    pub realm: str,
+    pub resource_metadata: str,
+    pub scope: str,
+    pub error: str,
+}
+
+pub fn parse_bearer_challenge(www_auth: str) -> BearerChallengeInfo {
+    let low: str = lower_ascii(www_auth)
+    if !low.contains("bearer") {
+        return BearerChallengeInfo { realm: "", resource_metadata: "", scope: "", error: "" }
+    }
+    BearerChallengeInfo {
+        realm: extract_quoted_param(www_auth, "realm"),
+        resource_metadata: extract_quoted_param(www_auth, "resource_metadata"),
+        scope: extract_quoted_param(www_auth, "scope"),
+        error: extract_quoted_param(www_auth, "error"),
+    }
+}
+
+// 401 always triggers auth; 403 triggers only on `error="insufficient_scope"`.
+pub fn classify_mcp_auth_response(status_code: u32, www_auth: str) -> McpAuthTrigger {
+    if status_code == 401u32 { return McpAuthTrigger.Unauthorized }
+    if status_code == 403u32 {
+        let info: BearerChallengeInfo = parse_bearer_challenge(www_auth)
+        if info.error == "insufficient_scope" {
+            return McpAuthTrigger.InsufficientScope
+        }
+    }
+    McpAuthTrigger.None
+}

@@ -1,0 +1,10 @@
+// Ferro Web Connectors Figma — Tests (`web.connectors.figma`).
+namespace web.connectors.figma;
+
+test "figma_adapter_validates_file_key_and_builds_requests" {
+    let ad: FigmaAdapter = FigmaAdapter.new("acct_figma_work_1")
+    assert match ad.build_variables_request("abc123XYZ") { .Ok(r) => r.url == "https://api.figma.com/v1/files/abc123XYZ/variables/local", .Err(_) => false }
+    assert match ad.build_styles_request("abc123XYZ") { .Ok(r) => r.url == "https://api.figma.com/v1/files/abc123XYZ/styles", .Err(_) => false }
+    assert match ad.build_variables_request("../evil") { .Err(_) => true, .Ok(_) => false }
+    assert match ad.build_styles_request("") { .Err(_) => true, .Ok(_) => false }
+}

@@ -1,0 +1,141 @@
+// Ferro Web Connectors — Credential-Isolating Broker (`ferro-connectord`) & In-Process Fallback.
+namespace web.connectors;
+
+pub struct BrokerConfig {
+    pub socket_path: str,
+    pub idle_exit_secs: u64,
+    pub require_peer_uid_match: bool,
+}
+
+pub fn BrokerConfig.default_for(config_dir: str) -> BrokerConfig {
+    BrokerConfig {
+        socket_path: "${config_dir}/connectord.sock",
+        idle_exit_secs: 300u64,
+        require_peer_uid_match: true,
+    }
+}
+
+pub struct PeerCredentials {
+    pub uid: u32,
+    pub gid: u32,
+    pub pid: u32,
+}
+
+pub trait PeerVerifier {
+    fn verifier_id(self) -> str
+    fn verify_peer(self, host_uid: u32, peer: PeerCredentials) -> Result<bool, str>
+}
+
+@derive(Copy)
+pub struct LocalUidPeerVerifier { pub tag: u8 }
+pub fn LocalUidPeerVerifier.new() -> LocalUidPeerVerifier { LocalUidPeerVerifier { tag: 1u8 } }
+impl PeerVerifier for LocalUidPeerVerifier {
+    fn verifier_id(self) -> str { "local-uid-peer-verifier" }
+    fn verify_peer(self, host_uid: u32, peer: PeerCredentials) -> Result<bool, str> {
+        if peer.pid == 0u32 {
+            return Result<bool, str>.Err("peer verification failed: missing peer pid")
+        }
+        if peer.uid != host_uid {
+            return Result<bool, str>.Err("peer verification failed: uid mismatch")
+        }
+        Result<bool, str>.Ok(true)
+    }
+}
+
+pub struct BrokerIdleTracker {
+    pub idle_exit_secs: u64,
+    pub last_activity_secs: u64,
+}
+
+pub fn BrokerIdleTracker.new(idle_exit_secs: u64, now_secs: u64) -> BrokerIdleTracker {
+    BrokerIdleTracker { idle_exit_secs: idle_exit_secs, last_activity_secs: now_secs }
+}
+
+impl BrokerIdleTracker {
+    pub fn touch(mut self, now_secs: u64) {
+        self.last_activity_secs = now_secs
+    }
+
+    pub fn should_exit(self, now_secs: u64) -> bool {
+        if self.idle_exit_secs == 0u64 { return false }
+        if now_secs < self.last_activity_secs { return false }
+        (now_secs - self.last_activity_secs) >= self.idle_exit_secs
+    }
+}
+
+// Credential-less proxied execution dispatch over any zero-vtable SecretVault & HttpTransport.
+pub fn dispatch_with_isolated_secret<V: SecretVault, T: HttpTransport>(
+    mut vault: V,
+    mut transport: T,
+    req: HttpRequest,
+) -> Result<HttpResponse, str> {
+    if req.account_handle_id.len() == 0u64 {
+        return Result<HttpResponse, str>.Err("missing account_handle_id")
+    }
+    if !vault.has_secret(req.account_handle_id) {
+        return Result<HttpResponse, str>.Err("no credential stored for account handle")
+    }
+    let secret_res: Result<ZeroizingBuffer, str> = vault.load_secret(req.account_handle_id)
+    match secret_res {
+        .Err(e) => Result<HttpResponse, str>.Err(redact_secrets(e)),
+        .Ok(secret) => {
+            let res: Result<HttpResponse, str> = transport.execute(req)
+            secret.zeroize()
+            match res {
+                .Err(e) => Result<HttpResponse, str>.Err(redact_secrets(e)),
+                .Ok(resp) => Result<HttpResponse, str>.Ok(HttpResponse {
+                    status_code: resp.status_code,
+                    www_authenticate: redact_secrets(resp.www_authenticate),
+                    body: redact_secrets(resp.body),
+                    redacted: true,
+                }),
+            }
+        },
+    }
+}
+
+// Credential-less proxied execution broker runtime (`ferro-connectord` contract).
+pub struct BrokerRuntime {
+    pub config: BrokerConfig,
+    pub host_uid: u32,
+    pub peer: PeerCredentials,
+    pub vault: InMemorySecretVault,
+    pub transport: MockHttpTransport,
+}
+
+impl ConnectorRuntime for BrokerRuntime {
+    fn runtime_id(self) -> str { "ferro-connectord" }
+
+    fn execute_call(mut self, req: HttpRequest) -> Result<HttpResponse, str> {
+        if self.config.require_peer_uid_match {
+            let pv: LocalUidPeerVerifier = LocalUidPeerVerifier.new()
+            match pv.verify_peer(self.host_uid, self.peer) {
+                .Err(e) => return Result<HttpResponse, str>.Err(redact_secrets(e)),
+                .Ok(_) => {},
+            }
+        }
+        dispatch_with_isolated_secret(mut self.vault, mut self.transport, req)
+    }
+
+    fn health_status_json(self) -> str {
+        "{\"schema_version\":1,\"runtime\":\"ferro-connectord\",\"isolated\":true,\"credentials_exposed\":false,\"idle_exit_secs\":${self.config.idle_exit_secs}}"
+    }
+}
+
+// In-process fallback runtime when socket-activated broker daemon is unavailable.
+pub struct InProcessFallbackRuntime {
+    pub vault: InMemorySecretVault,
+    pub transport: MockHttpTransport,
+}
+
+impl ConnectorRuntime for InProcessFallbackRuntime {
+    fn runtime_id(self) -> str { "in-process-fallback" }
+
+    fn execute_call(mut self, req: HttpRequest) -> Result<HttpResponse, str> {
+        dispatch_with_isolated_secret(mut self.vault, mut self.transport, req)
+    }
+
+    fn health_status_json(self) -> str {
+        "{\"schema_version\":1,\"runtime\":\"in-process-fallback\",\"isolated\":false,\"credentials_exposed\":false}"
+    }
+}

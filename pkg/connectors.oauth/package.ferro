@@ -1,0 +1,11 @@
+/// `web.connectors.oauth`: pure-Ferro, zero-vtable, sans-I/O OAuth 2.1 helpers
+/// (`@ferro/web-connectors-oauth@1`). Callers supply entropy and timestamps directly (`caps: []`).
+Package {
+    name: "web.connectors.oauth"
+    src: "."
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "web.connectors" }
+    ]
+}

@@ -1,0 +1,257 @@
+// Ferro Web Connectors — Core Zero-Vtable Traits & Domain Models (@ferro/web-connectors@1).
+namespace web.connectors;
+
+@derive(Copy)
+pub enum AuthKind {
+    OAuthPkce,
+    OAuthPkceOrMcp,
+    OAuthPkceOrDevice,
+    McpBridge,
+    WorkloadOrKey,
+}
+
+pub fn auth_kind_to_str(k: AuthKind) -> str {
+    match k {
+        .OAuthPkce => "oauth_pkce",
+        .OAuthPkceOrMcp => "oauth_pkce_or_mcp",
+        .OAuthPkceOrDevice => "oauth_pkce_or_device",
+        .McpBridge => "mcp_bridge",
+        .WorkloadOrKey => "workload_or_key",
+    }
+}
+
+pub fn auth_kind_parse(raw: str) -> AuthKind {
+    if raw == "oauth_pkce" { return AuthKind.OAuthPkce }
+    if raw == "oauth_pkce_or_device" { return AuthKind.OAuthPkceOrDevice }
+    if raw == "mcp_bridge" { return AuthKind.McpBridge }
+    if raw == "workload_or_key" { return AuthKind.WorkloadOrKey }
+    AuthKind.OAuthPkceOrMcp
+}
+
+@derive(Copy)
+pub enum AccountStatus {
+    Connected,
+    NeedsReauth,
+    Disconnected,
+    CircuitOpen,
+}
+
+pub fn account_status_to_str(s: AccountStatus) -> str {
+    match s {
+        .Connected => "connected",
+        .NeedsReauth => "needs_reauth",
+        .Disconnected => "disconnected",
+        .CircuitOpen => "circuit_open",
+    }
+}
+
+pub struct ProviderSpec {
+    pub id: str,
+    pub display_name: str,
+    pub category: str,
+    pub auth_kind: AuthKind,
+    pub portal_url: str,
+    pub issuer: str,
+    pub authorize_url: str,
+    pub token_url: str,
+    pub scopes: Vec<str>,
+    pub mcp_match_hints: Vec<str>,
+    pub callback_ports: Vec<u16>,
+    pub supports_device_flow: bool,
+    pub supports_workload_identity: bool,
+    pub blocked_by_policy: bool,
+    pub source_layer: u8,
+}
+
+pub struct HttpRequest {
+    pub method: str,
+    pub url: str,
+    pub content_type: str,
+    pub body: str,
+    pub account_handle_id: str,
+}
+
+pub struct HttpResponse {
+    pub status_code: u32,
+    pub www_authenticate: str,
+    pub body: str,
+    pub redacted: bool,
+}
+
+pub struct AccountRecord {
+    pub account_handle_id: str,
+    pub provider_id: str,
+    pub label: str,
+    pub is_default: bool,
+    pub status: AccountStatus,
+    pub auth_source: str,
+    pub updated_at_secs: u64,
+}
+
+pub struct GrantRecord {
+    pub app_id: str,
+    pub account_handle_id: str,
+    pub provider_id: str,
+    pub scopes_csv: str,
+    pub granted_at_secs: u64,
+}
+
+pub struct ConnectorEvent {
+    pub seq: u64,
+    pub kind: str,
+    pub provider_id: str,
+    pub account_handle_id: str,
+    pub detail: str,
+    pub ts_ns: u64,
+}
+
+// ---- Core Zero-Vtable Traits ----
+
+pub trait AuthStrategy {
+    fn strategy_id(self) -> str
+    fn auth_kind(self) -> AuthKind
+    fn supports_refresh(self) -> bool
+    fn auth_header_name(self) -> str
+}
+
+pub trait SecretVault {
+    fn vault_id(self) -> str
+    fn store_secret(mut self, account_handle_id: str, secret: ZeroizingBuffer) -> bool
+    fn load_secret(self, account_handle_id: str) -> Result<ZeroizingBuffer, str>
+    fn has_secret(self, account_handle_id: str) -> bool
+    fn delete_secret(mut self, account_handle_id: str)
+}
+
+pub trait CatalogSource {
+    fn source_id(self) -> str
+    fn layer_rank(self) -> u8
+    fn load_providers(self) -> Vec<ProviderSpec>
+}
+
+pub trait HttpTransport {
+    fn transport_id(self) -> str
+    fn execute(mut self, req: HttpRequest) -> Result<HttpResponse, str>
+}
+
+pub trait ConnectorRuntime {
+    fn runtime_id(self) -> str
+    fn execute_call(mut self, req: HttpRequest) -> Result<HttpResponse, str>
+    fn health_status_json(self) -> str
+}
+
+// ---- Built-in Concrete Strategy & Test Doubles ----
+
+@derive(Copy)
+pub struct BearerAuthStrategy { pub tag: u8 }
+pub fn BearerAuthStrategy.new() -> BearerAuthStrategy { BearerAuthStrategy { tag: 1u8 } }
+impl AuthStrategy for BearerAuthStrategy {
+    fn strategy_id(self) -> str { "bearer-oauth-2.1" }
+    fn auth_kind(self) -> AuthKind { AuthKind.OAuthPkce }
+    fn supports_refresh(self) -> bool { true }
+    fn auth_header_name(self) -> str { "Authorization" }
+}
+
+pub struct VaultEntry {
+    pub handle: str,
+    pub secret_value: str,
+}
+
+pub struct InMemorySecretVault {
+    pub entries: Vec<VaultEntry>,
+}
+
+pub fn InMemorySecretVault.new() -> InMemorySecretVault {
+    InMemorySecretVault { entries: Vec.new() }
+}
+
+impl SecretVault for InMemorySecretVault {
+    fn vault_id(self) -> str { "in-memory-vault" }
+
+    fn store_secret(mut self, account_handle_id: str, secret: ZeroizingBuffer) -> bool {
+        if account_handle_id.len() == 0u64 || secret.wiped {
+            return false
+        }
+        let val: str = secret.expose_str()
+        let i: u64 = 0u64
+        while i < self.entries.len() {
+            if self.entries[i].handle == account_handle_id {
+                self.entries[i] = VaultEntry { handle: account_handle_id, secret_value: val }
+                return true
+            }
+            i = i + 1u64
+        }
+        self.entries.push(VaultEntry { handle: account_handle_id, secret_value: val })
+        true
+    }
+
+    fn load_secret(self, account_handle_id: str) -> Result<ZeroizingBuffer, str> {
+        let i: u64 = 0u64
+        while i < self.entries.len() {
+            if self.entries[i].handle == account_handle_id {
+                return Result<ZeroizingBuffer, str>.Ok(ZeroizingBuffer.from_str(self.entries[i].secret_value))
+            }
+            i = i + 1u64
+        }
+        Result<ZeroizingBuffer, str>.Err("secret not found for handle")
+    }
+
+    fn has_secret(self, account_handle_id: str) -> bool {
+        let i: u64 = 0u64
+        while i < self.entries.len() {
+            if self.entries[i].handle == account_handle_id { return true }
+            i = i + 1u64
+        }
+        false
+    }
+
+    fn delete_secret(mut self, account_handle_id: str) {
+        let kept: Vec<VaultEntry> = Vec.new()
+        let i: u64 = 0u64
+        while i < self.entries.len() {
+            if self.entries[i].handle != account_handle_id {
+                kept.push(self.entries[i])
+            }
+            i = i + 1u64
+        }
+        self.entries = kept
+    }
+}
+
+pub struct StaticCatalogSource {
+    pub id: str,
+    pub rank: u8,
+    pub items: Vec<ProviderSpec>,
+}
+
+pub fn StaticCatalogSource.new(id: str, rank: u8, items: Vec<ProviderSpec>) -> StaticCatalogSource {
+    StaticCatalogSource { id: id, rank: rank, items: items }
+}
+
+impl CatalogSource for StaticCatalogSource {
+    fn source_id(self) -> str { self.id }
+    fn layer_rank(self) -> u8 { self.rank }
+    fn load_providers(self) -> Vec<ProviderSpec> { self.items }
+}
+
+pub struct MockHttpTransport {
+    pub status_code: u32,
+    pub response_body: str,
+    pub call_count: u64,
+}
+
+pub fn MockHttpTransport.new(status_code: u32, response_body: str) -> MockHttpTransport {
+    MockHttpTransport { status_code: status_code, response_body: response_body, call_count: 0u64 }
+}
+
+impl HttpTransport for MockHttpTransport {
+    fn transport_id(self) -> str { "mock-http-transport" }
+    fn execute(mut self, _req: HttpRequest) -> Result<HttpResponse, str> {
+        self.call_count = self.call_count + 1u64
+        Result<HttpResponse, str>.Ok(HttpResponse {
+            status_code: self.status_code,
+            www_authenticate: "",
+            body: redact_secrets(self.response_body),
+            redacted: true,
+        })
+    }
+}

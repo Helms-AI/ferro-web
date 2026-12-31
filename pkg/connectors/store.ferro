@@ -1,0 +1,442 @@
+// Ferro Web Connectors — Metadata-Only Accounts, Grants, Events, Audit, DeadLetterSink,
+// Single-Flight Refresh Lock & `invalid_grant` Circuit Breaker.
+namespace web.connectors;
+
+// ---- Metadata-Only Accounts Store (`accounts.json`, 0600, ZERO secrets) ----
+
+pub struct AccountStore {
+    pub accounts: Vec<AccountRecord>,
+    pub next_seq: u64,
+}
+
+pub fn AccountStore.new() -> AccountStore {
+    AccountStore { accounts: Vec.new(), next_seq: 1u64 }
+}
+
+impl AccountStore {
+    pub fn add_account(
+        mut self,
+        provider_id: str,
+        label: str,
+        auth_source: str,
+        make_default: bool,
+        now_secs: u64,
+    ) -> Result<AccountHandleId, str> {
+        if looks_like_secret(auth_source) || looks_like_secret(provider_id) || looks_like_secret(label) {
+            return Result<AccountHandleId, str>.Err("secret material rejected from metadata store")
+        }
+        let handle_res: Result<AccountHandleId, str> = AccountHandleId.new(provider_id, label, self.next_seq)
+        match handle_res {
+            .Err(e) => Result<AccountHandleId, str>.Err(e),
+            .Ok(handle) => {
+                self.next_seq = self.next_seq + 1u64
+                let should_default: bool = make_default || !self.has_default_for(provider_id)
+                if should_default {
+                    let i: u64 = 0u64
+                    while i < self.accounts.len() {
+                        if self.accounts[i].provider_id == provider_id {
+                            let cur: AccountRecord = self.accounts[i]
+                            cur.is_default = false
+                            self.accounts[i] = cur
+                        }
+                        i = i + 1u64
+                    }
+                }
+                self.accounts.push(AccountRecord {
+                    account_handle_id: handle.value,
+                    provider_id: provider_id,
+                    label: label,
+                    is_default: should_default,
+                    status: AccountStatus.Connected,
+                    auth_source: auth_source,
+                    updated_at_secs: now_secs,
+                })
+                Result<AccountHandleId, str>.Ok(handle)
+            },
+        }
+    }
+
+    pub fn has_default_for(self, provider_id: str) -> bool {
+        let i: u64 = 0u64
+        while i < self.accounts.len() {
+            if self.accounts[i].provider_id == provider_id && self.accounts[i].is_default {
+                return true
+            }
+            i = i + 1u64
+        }
+        false
+    }
+
+    pub fn set_default(mut self, account_handle_id: str) -> bool {
+        let target_provider: str = ""
+        let i: u64 = 0u64
+        while i < self.accounts.len() {
+            if self.accounts[i].account_handle_id == account_handle_id {
+                target_provider = self.accounts[i].provider_id
+                break
+            }
+            i = i + 1u64
+        }
+        if target_provider.len() == 0u64 { return false }
+        let j: u64 = 0u64
+        while j < self.accounts.len() {
+            if self.accounts[j].provider_id == target_provider {
+                let rec: AccountRecord = self.accounts[j]
+                rec.is_default = rec.account_handle_id == account_handle_id
+                self.accounts[j] = rec
+            }
+            j = j + 1u64
+        }
+        true
+    }
+
+    pub fn set_status(mut self, account_handle_id: str, status: AccountStatus, now_secs: u64) -> bool {
+        let i: u64 = 0u64
+        while i < self.accounts.len() {
+            if self.accounts[i].account_handle_id == account_handle_id {
+                let rec: AccountRecord = self.accounts[i]
+                rec.status = status
+                rec.updated_at_secs = now_secs
+                self.accounts[i] = rec
+                return true
+            }
+            i = i + 1u64
+        }
+        false
+    }
+
+    pub fn remove_account(mut self, account_handle_id: str) -> bool {
+        let kept: Vec<AccountRecord> = Vec.new()
+        let removed: bool = false
+        let i: u64 = 0u64
+        while i < self.accounts.len() {
+            if self.accounts[i].account_handle_id == account_handle_id {
+                removed = true
+            } else {
+                kept.push(self.accounts[i])
+            }
+            i = i + 1u64
+        }
+        self.accounts = kept
+        removed
+    }
+
+    @noinline
+    pub fn to_json(self) -> str {
+        let out: str = "{\"schema_version\":1,\"file_mode\":\"0600\",\"contains_secrets\":false,\"accounts\":["
+        let i: u64 = 0u64
+        while i < self.accounts.len() {
+            if i > 0u64 { out.push(",") }
+            let a: AccountRecord = self.accounts[i]
+            out.push("{\"account_handle_id\":\"")
+            push_json_esc(mut out, a.account_handle_id)
+            out.push("\",\"provider_id\":\"")
+            push_json_esc(mut out, a.provider_id)
+            out.push("\",\"label\":\"")
+            push_json_esc(mut out, a.label)
+            out.push("\",\"is_default\":")
+            out.push(if a.is_default { "true" } else { "false" })
+            out.push(",\"status\":\"")
+            out.push(account_status_to_str(a.status))
+            out.push("\",\"auth_source\":\"")
+            push_json_esc(mut out, a.auth_source)
+            out.push("\",\"updated_at_secs\":")
+            out.push_u64(a.updated_at_secs)
+            out.push("}")
+            i = i + 1u64
+        }
+        out.push("]}\n")
+        out
+    }
+}
+
+// ---- Scoped Grants Store (`grants.json`) ----
+
+pub struct GrantStore {
+    pub grants: Vec<GrantRecord>,
+}
+
+pub fn GrantStore.new() -> GrantStore { GrantStore { grants: Vec.new() } }
+
+impl GrantStore {
+    pub fn record_grant(mut self, g: GrantRecord) {
+        self.grants.push(g)
+    }
+
+    @noinline
+    pub fn to_json(self) -> str {
+        let out: str = "{\"schema_version\":1,\"file_mode\":\"0600\",\"grants\":["
+        let i: u64 = 0u64
+        while i < self.grants.len() {
+            if i > 0u64 { out.push(",") }
+            let g: GrantRecord = self.grants[i]
+            out.push("{\"app_id\":\"")
+            push_json_esc(mut out, g.app_id)
+            out.push("\",\"account_handle_id\":\"")
+            push_json_esc(mut out, g.account_handle_id)
+            out.push("\",\"provider_id\":\"")
+            push_json_esc(mut out, g.provider_id)
+            out.push("\",\"scopes_csv\":\"")
+            push_json_esc(mut out, g.scopes_csv)
+            out.push("\",\"granted_at_secs\":")
+            out.push_u64(g.granted_at_secs)
+            out.push("}")
+            i = i + 1u64
+        }
+        out.push("]}\n")
+        out
+    }
+}
+
+// ---- Append-Only Events Journal (`events.jsonl`) ----
+
+pub struct EventJournal {
+    pub events: Vec<ConnectorEvent>,
+    pub next_seq: u64,
+}
+
+pub fn EventJournal.new() -> EventJournal { EventJournal { events: Vec.new(), next_seq: 1u64 } }
+
+impl EventJournal {
+    pub fn emit(mut self, kind: str, provider_id: str, account_handle_id: str, detail: str) {
+        let seq: u64 = self.next_seq
+        self.next_seq = self.next_seq + 1u64
+        self.events.push(ConnectorEvent {
+            seq: seq,
+            kind: redact_secrets(kind),
+            provider_id: redact_secrets(provider_id),
+            account_handle_id: redact_secrets(account_handle_id),
+            detail: redact_secrets(detail),
+            ts_ns: std.perf.now_ns(),
+        })
+    }
+
+    @noinline
+    pub fn to_jsonl(self) -> str {
+        let out: str = ""
+        let i: u64 = 0u64
+        while i < self.events.len() {
+            let e: ConnectorEvent = self.events[i]
+            out.push("{\"seq\":")
+            out.push_u64(e.seq)
+            out.push(",\"kind\":\"")
+            push_json_esc(mut out, e.kind)
+            out.push("\",\"provider_id\":\"")
+            push_json_esc(mut out, e.provider_id)
+            out.push("\",\"account_handle_id\":\"")
+            push_json_esc(mut out, e.account_handle_id)
+            out.push("\",\"detail\":\"")
+            push_json_esc(mut out, e.detail)
+            out.push("\",\"ts_ns\":")
+            out.push_u64(e.ts_ns)
+            out.push("}\n")
+            i = i + 1u64
+        }
+        out
+    }
+}
+
+// ---- Append-Only Redacted Audit Journal (`audit.jsonl`) ----
+
+pub struct AuditEntry {
+    pub seq: u64,
+    pub category: str,
+    pub detail: str,
+    pub ts_ns: u64,
+}
+
+pub struct AuditJournal {
+    pub entries: Vec<AuditEntry>,
+    pub next_seq: u64,
+}
+
+pub fn AuditJournal.new() -> AuditJournal { AuditJournal { entries: Vec.new(), next_seq: 1u64 } }
+
+impl AuditJournal {
+    pub fn append(mut self, category: str, detail: str) {
+        let seq: u64 = self.next_seq
+        self.next_seq = self.next_seq + 1u64
+        self.entries.push(AuditEntry {
+            seq: seq,
+            category: redact_secrets(category),
+            detail: redact_secrets(detail),
+            ts_ns: std.perf.now_ns(),
+        })
+    }
+
+    pub fn len(self) -> u64 { self.entries.len() }
+
+    @noinline
+    pub fn to_jsonl(self) -> str {
+        let out: str = ""
+        let i: u64 = 0u64
+        while i < self.entries.len() {
+            let e: AuditEntry = self.entries[i]
+            out.push("{\"seq\":")
+            out.push_u64(e.seq)
+            out.push(",\"category\":\"")
+            push_json_esc(mut out, e.category)
+            out.push("\",\"detail\":\"")
+            push_json_esc(mut out, e.detail)
+            out.push("\",\"ts_ns\":")
+            out.push_u64(e.ts_ns)
+            out.push("}\n")
+            i = i + 1u64
+        }
+        out
+    }
+}
+
+// ---- Dead Letter Sink ----
+
+pub struct DeadLetterItem {
+    pub op_id: str,
+    pub account_handle_id: str,
+    pub reason: str,
+}
+
+pub struct DeadLetterSink {
+    pub items: Vec<DeadLetterItem>,
+}
+
+pub fn DeadLetterSink.new() -> DeadLetterSink { DeadLetterSink { items: Vec.new() } }
+
+impl DeadLetterSink {
+    pub fn enqueue(mut self, op_id: str, account_handle_id: str, reason: str) {
+        self.items.push(DeadLetterItem {
+            op_id: redact_secrets(op_id),
+            account_handle_id: redact_secrets(account_handle_id),
+            reason: redact_secrets(reason),
+        })
+    }
+
+    pub fn len(self) -> u64 { self.items.len() }
+
+    pub fn retry_all(mut self) -> u64 {
+        let count: u64 = self.items.len()
+        self.items = Vec.new()
+        count
+    }
+}
+
+// ---- Single-Flight Refresh Lock Coordinator (`refresh.lock` / `flock`) & Circuit Breaker ----
+
+@derive(Copy)
+pub enum CircuitState {
+    Closed,
+    Open,
+}
+
+@derive(Copy)
+pub enum RefreshOutcome {
+    Rotated,
+    ReusedInFlight,
+    BlockedCircuitOpen,
+    TrippedInvalidGrant,
+}
+
+pub struct RefreshSlot {
+    pub account_handle_id: str,
+    pub generation: u64,
+    pub circuit: CircuitState,
+    pub last_error: str,
+}
+
+pub struct RefreshLockCoordinator {
+    pub lock_path: str,
+    pub slots: Vec<RefreshSlot>,
+    pub rotation_calls: u64,
+}
+
+pub fn RefreshLockCoordinator.new(lock_path: str) -> RefreshLockCoordinator {
+    RefreshLockCoordinator {
+        lock_path: lock_path,
+        slots: Vec.new(),
+        rotation_calls: 0u64,
+    }
+}
+
+impl RefreshLockCoordinator {
+    priv fn find_slot(mut self, account_handle_id: str) -> u64 {
+        let i: u64 = 0u64
+        while i < self.slots.len() {
+            if self.slots[i].account_handle_id == account_handle_id { return i }
+            i = i + 1u64
+        }
+        let idx: u64 = self.slots.len()
+        self.slots.push(RefreshSlot {
+            account_handle_id: account_handle_id,
+            generation: 0u64,
+            circuit: CircuitState.Closed,
+            last_error: "",
+        })
+        idx
+    }
+
+    pub fn is_circuit_open(self, account_handle_id: str) -> bool {
+        let i: u64 = 0u64
+        while i < self.slots.len() {
+            if self.slots[i].account_handle_id == account_handle_id {
+                return match self.slots[i].circuit {
+                    .Open => true,
+                    .Closed => false,
+                }
+            }
+            i = i + 1u64
+        }
+        false
+    }
+
+    pub fn current_generation(self, account_handle_id: str) -> u64 {
+        let i: u64 = 0u64
+        while i < self.slots.len() {
+            if self.slots[i].account_handle_id == account_handle_id {
+                return self.slots[i].generation
+            }
+            i = i + 1u64
+        }
+        0u64
+    }
+
+    // Coordinates rotating refresh tokens under single-flight `refresh.lock` semantics.
+    // Callers presenting a stale `seen_generation` behind a newer generation reuse the rotated token
+    // instead of firing a duplicate refresh request.
+    pub fn coordinate_refresh(
+        mut self,
+        account_handle_id: str,
+        seen_generation: u64,
+        oauth_error: str,
+    ) -> RefreshOutcome {
+        let idx: u64 = self.find_slot(account_handle_id)
+        let slot: RefreshSlot = self.slots[idx]
+        let is_open: bool = match slot.circuit {
+            .Open => true,
+            .Closed => false,
+        }
+        if is_open {
+            return RefreshOutcome.BlockedCircuitOpen
+        }
+        if slot.generation > seen_generation {
+            return RefreshOutcome.ReusedInFlight
+        }
+        if oauth_error == "invalid_grant" {
+            slot.circuit = CircuitState.Open
+            slot.last_error = "invalid_grant"
+            self.slots[idx] = slot
+            return RefreshOutcome.TrippedInvalidGrant
+        }
+        self.rotation_calls = self.rotation_calls + 1u64
+        slot.generation = slot.generation + 1u64
+        slot.last_error = ""
+        self.slots[idx] = slot
+        RefreshOutcome.Rotated
+    }
+
+    pub fn reset_circuit(mut self, account_handle_id: str) {
+        let idx: u64 = self.find_slot(account_handle_id)
+        let slot: RefreshSlot = self.slots[idx]
+        slot.circuit = CircuitState.Closed
+        slot.last_error = ""
+        self.slots[idx] = slot
+    }
+}
