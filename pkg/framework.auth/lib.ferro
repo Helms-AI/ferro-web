@@ -1,0 +1,205 @@
+// Ferro Web Framework Auth — OAuth 2.1 flow, opaque 128-bit session handles, CSRF & strict cookies.
+namespace web.framework.auth;
+
+pub fn fauth_contract_id() -> str { "@ferro/web-framework-auth@1" }
+
+pub enum FauthSameSite {
+    Lax,
+    Strict,
+}
+
+pub struct FauthLoginStart {
+    pub auth_url: str,
+    pub state_hash: str,
+    pub csp_header: str,
+}
+
+pub struct FauthSessionHandle {
+    pub handle_id: str,
+    pub token_wiped: bool,
+    pub state_ok: bool,
+    pub issuer_ok: bool,
+}
+
+priv fn fauth_is_cookie_name(s: str) -> bool {
+    let n: u64 = s.len()
+    if n == 0u64 || n > 64u64 { return false }
+    let i: u64 = 0u64
+    while i < n {
+        let c: u8 = s.byte(i)
+        let ok: bool = (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8)
+            || c == 95u8 || c == 45u8
+        if !ok { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn fauth_is_cookie_val(s: str) -> bool {
+    let n: u64 = s.len()
+    if n == 0u64 || n > 512u64 { return false }
+    let i: u64 = 0u64
+    while i < n {
+        let c: u8 = s.byte(i)
+        if c < 0x21u8 || c > 0x7eu8 || c == 59u8 || c == 44u8 || c == 34u8 || c == 92u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn fauth_is_cookie_path(s: str) -> bool {
+    if s.len() == 0u64 || s.len() > 256u64 || s.byte(0u64) != 47u8 { return false }
+    let i: u64 = 0u64
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        if c < 0x21u8 || c > 0x7eu8 || c == 59u8 { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+pub fn fauth_build_login(
+    auth_endpoint: str,
+    client_id: str,
+    redirect_uri: str,
+    entropy: [u8; 32],
+    state: str,
+    resource: str,
+    scope: str,
+) -> Result<FauthLoginStart, str> {
+    if state.len() < 16u64 {
+        return Result<FauthLoginStart, str>.Err("auth: state must be >= 16 bytes")
+    }
+    // Require HTTPS strictly for auth_endpoint & resource (only redirect_uri allows loopback HTTP).
+    match parse_oauth_url(auth_endpoint, false) { .Ok(_) => {}, .Err(e) => return Result<FauthLoginStart, str>.Err(e) }
+    match parse_oauth_url(resource, false) { .Ok(_) => {}, .Err(e) => return Result<FauthLoginStart, str>.Err(e) }
+    let pkce = pkce_from_entropy(entropy)
+    let url: str = match build_authorization_url(
+        auth_endpoint,
+        client_id,
+        redirect_uri,
+        pkce.challenge,
+        state,
+        resource,
+        scope,
+    ) {
+        .Ok(u) => u,
+        .Err(e) => return Result<FauthLoginStart, str>.Err(e),
+    }
+    Result<FauthLoginStart, str>.Ok(FauthLoginStart {
+        auth_url: url,
+        state_hash: sha256_hex(state),
+        csp_header: loopback_csp_header(),
+    })
+}
+
+pub fn fauth_verify_callback_to_handle(
+    query: str,
+    expected_state: str,
+    expected_issuer: str,
+    require_iss: bool,
+    mut token_buf: ZeroizingBuffer,
+    session_entropy: [u8; 32],
+) -> Result<FauthSessionHandle, str> {
+    if expected_state.len() < 16u64 {
+        token_buf.zeroize()
+        return Result<FauthSessionHandle, str>.Err("auth: expected_state must be >= 16 bytes")
+    }
+    if token_buf.is_empty() {
+        token_buf.zeroize()
+        return Result<FauthSessionHandle, str>.Err("auth: empty token rejected")
+    }
+    let cb: ValidatedCallback = match validate_callback(query, expected_state, expected_issuer, require_iss) {
+        .Ok(v) => v,
+        .Err(e) => {
+            token_buf.zeroize()
+            return Result<FauthSessionHandle, str>.Err(e)
+        },
+    }
+    token_buf.zeroize()
+    if cb.error.len() > 0u64 {
+        return Result<FauthSessionHandle, str>.Err("auth: provider returned error")
+    }
+    // Derive opaque 128-bit (32 hex chars) session handle strictly from CSPRNG entropy (never token hash).
+    let eb: Bytes = Bytes.with_capacity(32u64)
+    let ei: u64 = 0u64
+    while ei < 32u64 { eb.push_byte(session_entropy[ei]); ei = ei + 1u64 }
+    let digest: [u8; 32] = std.hash.sha256(eb.view_of())
+    let hex: str = digest32_to_hex(digest)
+    let short_id: str = "sess_"
+    let k: u64 = 0u64
+    while k < 32u64 && k < hex.len() {
+        short_id.push_byte(hex.byte(k))
+        k = k + 1u64
+    }
+    Result<FauthSessionHandle, str>.Ok(FauthSessionHandle {
+        handle_id: short_id,
+        token_wiped: token_buf.is_zeroed() && token_buf.wiped,
+        state_ok: cb.state_ok,
+        issuer_ok: cb.issuer_ok,
+    })
+}
+
+pub fn fauth_verify_csrf(provided: str, expected: str) -> bool {
+    if provided.len() < 16u64 || expected.len() < 16u64 || provided.len() != expected.len() { return false }
+    ct_eq_str(provided, expected)
+}
+
+pub fn fauth_build_set_cookie(name: str, value: str, path: str, same_site: FauthSameSite) -> Result<str, str> {
+    if !fauth_is_cookie_name(name) { return Result<str, str>.Err("auth: invalid cookie name") }
+    if !fauth_is_cookie_val(value) { return Result<str, str>.Err("auth: invalid cookie value") }
+    if !fauth_is_cookie_path(path) { return Result<str, str>.Err("auth: invalid cookie path") }
+    let ss: str = match same_site { .Lax => "Lax", .Strict => "Strict" }
+    Result<str, str>.Ok("${name}=${value}; Path=${path}; HttpOnly; Secure; SameSite=${ss}")
+}
+
+test "framework_auth_oauth_zeroize_csrf_and_cookie" {
+    assert fauth_contract_id() == "@ferro/web-framework-auth@1"
+    let ent: [u8; 32] = [7u8; 32]
+    let sent: [u8; 32] = [9u8; 32]
+    let start: FauthLoginStart = match fauth_build_login(
+        "https://auth.ferro.dev/authorize",
+        "client-1",
+        "http://127.0.0.1:8080/cb",
+        ent,
+        "state_xyz_1234567890",
+        "https://api.ferro.dev",
+        "read",
+    ) {
+        .Ok(s) => s,
+        .Err(_) => FauthLoginStart { auth_url: "", state_hash: "", csp_header: "" },
+    }
+    assert start.auth_url.contains("code_challenge_method=S256") && start.state_hash.len() == 64u64
+    // Reject non-HTTPS auth_endpoint & short state
+    assert match fauth_build_login("http://127.0.0.1:8080/auth", "c", "http://127.0.0.1:8080/cb", ent, "state_xyz_1234567890", "https://api.ferro.dev", "read") { .Err(_) => true, .Ok(_) => false }
+    assert match fauth_build_login("https://auth.ferro.dev/authorize", "c", "http://127.0.0.1:8080/cb", ent, "short", "https://api.ferro.dev", "read") { .Err(_) => true, .Ok(_) => false }
+    let tbuf: ZeroizingBuffer = ZeroizingBuffer.from_str("super_secret_access_token_value")
+    let sess: FauthSessionHandle = match fauth_verify_callback_to_handle(
+        "code=abc&state=state_xyz_1234567890&iss=https://auth.ferro.dev",
+        "state_xyz_1234567890",
+        "https://auth.ferro.dev",
+        true,
+        mut tbuf,
+        sent,
+    ) {
+        .Ok(h) => h,
+        .Err(_) => FauthSessionHandle { handle_id: "", token_wiped: false, state_ok: false, issuer_ok: false },
+    }
+    assert sess.token_wiped && tbuf.is_zeroed() && sess.handle_id.len() == 37u64 && !sess.handle_id.contains("super_secret")
+    // Token zeroed even on callback failure
+    let bad_t: ZeroizingBuffer = ZeroizingBuffer.from_str("secret_on_fail")
+    assert match fauth_verify_callback_to_handle("code=abc&state=wrong_state_12345678", "state_xyz_1234567890", "https://auth.ferro.dev", true, mut bad_t, sent) { .Err(_) => true, .Ok(_) => false }
+    assert bad_t.is_zeroed() && bad_t.wiped
+    assert fauth_verify_csrf("csrf_token_0123456789", "csrf_token_0123456789")
+    assert !fauth_verify_csrf("csrf_token_0123456789", "csrf_token_0123456780")
+    assert !fauth_verify_csrf("short", "short")
+    let ck: str = match fauth_build_set_cookie("ferro_sess", sess.handle_id, "/", .Strict) {
+        .Ok(c) => c,
+        .Err(_) => "",
+    }
+    assert ck.contains("HttpOnly; Secure; SameSite=Strict")
+    assert match fauth_build_set_cookie("sid", "bad;Evil=1", "/", .Lax) { .Err(_) => true, .Ok(_) => false }
+    assert match fauth_build_set_cookie("sid", "ok\r\nX: 1", "/", .Lax) { .Err(_) => true, .Ok(_) => false }
+}

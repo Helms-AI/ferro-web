@@ -1,0 +1,11 @@
+/// `web.framework.slots`: typed named-slot layout composition
+/// (`@ferro/web-framework-slots@1`).
+Package {
+    name: "web.framework.slots"
+    src: "."
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "web.framework.ui" }
+    ]
+}

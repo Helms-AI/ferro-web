@@ -1,0 +1,9 @@
+/// `web.framework.sync`: pure-Ferro versioned LWW document sync engine
+/// (`@ferro/web-framework-sync@1`).
+Package {
+    name: "web.framework.sync"
+    src: "."
+    version: "0.1.0"
+    caps: []
+    deps: []
+}

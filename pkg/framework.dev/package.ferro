@@ -1,0 +1,11 @@
+/// `web.framework.dev`: loopback-guarded dev server config, invalidation graph & HMR codec
+/// (`@ferro/web-framework-dev@1`).
+Package {
+    name: "web.framework.dev"
+    src: "."
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "web.framework.runtime" }
+    ]
+}

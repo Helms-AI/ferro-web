@@ -1,0 +1,11 @@
+/// `web.framework.sync.sql`: parameterized SQL sync adapter
+/// (`@ferro/web-framework-sync-sql@1`).
+Package {
+    name: "web.framework.sync.sql"
+    src: "."
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "web.framework.sync" }
+    ]
+}

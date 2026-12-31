@@ -1,0 +1,13 @@
+/// `web.framework.build`: deterministic production build planner & asset digest manifest
+/// (`@ferro/web-framework-build@1`).
+Package {
+    name: "web.framework.build"
+    src: "."
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "web.framework" },
+        Dep { name: "web.framework.http" },
+        Dep { name: "web.connectors" }
+    ]
+}
