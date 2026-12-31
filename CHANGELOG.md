@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to `Helms-AI/ferro-web` are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-31
+
+### Added
+- Monorepo layout under `Workspace { members: ["pkg/**"] }` following Blood parity and the `web.connectors.*` dotted package taxonomy.
+- `pkg/connectors/` (`web.connectors`, `@ferro/web-connectors@1`):
+  - Zero-vtable traits: `AuthStrategy`, `SecretVault`, `CatalogSource`, `HttpTransport`, `ConnectorRuntime`.
+  - `ZeroizingBuffer` (explicit scrub-on-drop semantics) and opaque `AccountHandleId` values (zero raw tokens in UI or metadata models).
+  - 4-layer externalized registry (`~/.config/ferro/web/connectors/`): Enterprise MDM policy, Ed25519-signed official catalog, user `custom.d/*.json`, and project `.ferro/connectors.json`.
+  - Metadata-only `accounts.json` (`0600`, multi-account `work`/`personal` + default), `grants.json`, `events.jsonl`, `audit.jsonl`, `DeadLetterSink`, and single-flight `refresh.lock` (`flock`) coordinator for rotating refresh tokens.
+  - Socket-activated credential-isolating broker contract (`ferro-connectord`, idle auto-exit, OS peer verification contract, credential-less proxied execution, secret redaction) with in-process fallback.
+  - Executable TCK (`run_connector_tck`) covering rotating-refresh race dedup, `invalid_grant` circuit breaker, CSRF state mismatch, and secret redaction.
+  - Standalone CLI/MCP surface (`ferro-web-connectors`: `list`, `add`, `connect`, `disconnect`, `token`, `call`, `mcp`).
+- `pkg/connectors.oauth/` (`web.connectors.oauth`, `@ferro/web-connectors-oauth@1`):
+  - RFC 9728 Protected Resource Metadata discovery, RFC 8414 / OIDC Discovery 1.0 Authorization Server Metadata, RFC 7591 Dynamic Client Registration, RFC 7636 PKCE `S256` + constant-time CSRF `state` & RFC 9207 `iss` validation, RFC 8252 hardened loopback (`127.0.0.1:0` + `callback_ports` fallback, single-use, CSP-locked HTML), RFC 8628 Device Flow, and OIDC Workload Identity contract.
+- `pkg/connectors.mcp/` (`web.connectors.mcp`, `@ferro/web-connectors-mcp@1`):
+  - MCP bridge auth and resource discovery matching `mcp_match_hints`.
+- `pkg/connectors.mobbin/` (`web.connectors.mobbin`) & `pkg/connectors.figma/` (`web.connectors.figma`):
+  - Typed adapters layered above `web.connectors` for Mobbin screens/flows/collections and Figma variables/styles/components.
+- `catalog/providers.json`:
+  - Baseline declarative catalog with 12 providers: Mobbin, Figma, Claude Design, GitHub, Linear, Jira, Notion, Canva, Google Drive, Dropbox, OneDrive, and S3.
+- `hosts/swift/Package.swift` (Swift 6 strict concurrency, dual-mode multi-product SwiftPM package):
+  - `FerroWebConnectorsKit`
+  - `FerroWebConnectorsOAuth`
+  - `FerroWebConnectorsMobbin`
+  - `FerroWebConnectorsUI` (`ConnectorsManagerView`, `+ Add OAuth / MCP Service` wizard with `.well-known` auto-discovery, `AccountSwitcher`, and `MobbinReferenceBrowserView`).

@@ -1,0 +1,5 @@
+/// Ferro Web domain package monorepo.
+/// Matches Blood's `Workspace { members: [...] }` manifest format.
+Workspace {
+    members: ["pkg/**"]
+}

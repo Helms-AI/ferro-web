@@ -1,0 +1,9 @@
+/// `web.connectors`: pure-Ferro, zero-vtable externalized connector core
+/// (`@ferro/web-connectors@1`).
+Package {
+    name: "web.connectors"
+    src: "."
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Random, .Stdio]
+    deps: []
+}

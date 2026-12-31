@@ -1,0 +1,26 @@
+// Ferro Web Connectors — Canonical Version & Contract IDs.
+// Export string constants via functions for cross-namespace safety.
+namespace web.connectors;
+
+pub fn ferro_web_version() -> str { "0.1.0" }
+pub fn ferro_web_name() -> str { "ferro-web" }
+pub fn connectors_cli_name() -> str { "ferro-web-connectors" }
+pub fn connectors_broker_name() -> str { "ferro-connectord" }
+
+pub fn web_connectors_contract_id() -> str { "@ferro/web-connectors@1" }
+pub fn web_connectors_oauth_contract_id() -> str { "@ferro/web-connectors-oauth@1" }
+pub fn web_connectors_mcp_contract_id() -> str { "@ferro/web-connectors-mcp@1" }
+pub fn web_connectors_mobbin_contract_id() -> str { "@ferro/web-connectors-mobbin@1" }
+pub fn web_connectors_figma_contract_id() -> str { "@ferro/web-connectors-figma@1" }
+
+pub fn keychain_service_id() -> str { "ai.ferro.web.connectors" }
+pub fn config_rel_dir() -> str { ".config/ferro/web/connectors" }
+pub fn cache_rel_dir() -> str { ".cache/ferro/web/connectors" }
+
+test "version_and_contract_ids" {
+    assert ferro_web_version() == "0.1.0"
+    assert web_connectors_contract_id() == "@ferro/web-connectors@1"
+    assert web_connectors_oauth_contract_id() == "@ferro/web-connectors-oauth@1"
+    assert web_connectors_mcp_contract_id() == "@ferro/web-connectors-mcp@1"
+    assert keychain_service_id() == "ai.ferro.web.connectors"
+}
