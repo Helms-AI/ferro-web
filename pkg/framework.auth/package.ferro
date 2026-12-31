@@ -1,0 +1,12 @@
+/// `web.framework.auth`: OAuth 2.1 login/callback, CSRF & strict Set-Cookie wired to
+/// `web.connectors.oauth` and `ZeroizingBuffer` (`@ferro/web-framework-auth@1`).
+Package {
+    name: "web.framework.auth"
+    src: "."
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "web.connectors" },
+        Dep { name: "web.connectors.oauth" }
+    ]
+}

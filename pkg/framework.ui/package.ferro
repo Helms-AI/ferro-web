@@ -1,0 +1,9 @@
+/// `web.framework.ui`: safe HTML/DOM VNode tree renderer
+/// (`@ferro/web-framework-ui@1`).
+Package {
+    name: "web.framework.ui"
+    src: "."
+    version: "0.1.0"
+    caps: []
+    deps: []
+}
