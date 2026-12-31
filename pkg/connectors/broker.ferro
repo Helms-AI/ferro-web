@@ -63,16 +63,47 @@ impl BrokerIdleTracker {
     }
 }
 
+// Credential-less proxied execution dispatch over any zero-vtable SecretVault & HttpTransport.
+pub fn dispatch_with_isolated_secret<V: SecretVault, T: HttpTransport>(
+    mut vault: V,
+    mut transport: T,
+    req: HttpRequest,
+) -> Result<HttpResponse, str> {
+    if req.account_handle_id.len() == 0u64 {
+        return Result<HttpResponse, str>.Err("missing account_handle_id")
+    }
+    if !vault.has_secret(req.account_handle_id) {
+        return Result<HttpResponse, str>.Err("no credential stored for account handle")
+    }
+    let secret_res: Result<ZeroizingBuffer, str> = vault.load_secret(req.account_handle_id)
+    match secret_res {
+        .Err(e) => Result<HttpResponse, str>.Err(redact_secrets(e)),
+        .Ok(secret) => {
+            let res: Result<HttpResponse, str> = transport.execute(req)
+            secret.zeroize()
+            match res {
+                .Err(e) => Result<HttpResponse, str>.Err(redact_secrets(e)),
+                .Ok(resp) => Result<HttpResponse, str>.Ok(HttpResponse {
+                    status_code: resp.status_code,
+                    www_authenticate: redact_secrets(resp.www_authenticate),
+                    body: redact_secrets(resp.body),
+                    redacted: true,
+                }),
+            }
+        },
+    }
+}
+
 // Credential-less proxied execution broker runtime (`ferro-connectord` contract).
-pub struct BrokerRuntime<V: SecretVault, T: HttpTransport> {
+pub struct BrokerRuntime {
     pub config: BrokerConfig,
     pub host_uid: u32,
     pub peer: PeerCredentials,
-    pub vault: V,
-    pub transport: T,
+    pub vault: InMemorySecretVault,
+    pub transport: MockHttpTransport,
 }
 
-impl<V: SecretVault, T: HttpTransport> ConnectorRuntime for BrokerRuntime<V, T> {
+impl ConnectorRuntime for BrokerRuntime {
     fn runtime_id(self) -> str { "ferro-connectord" }
 
     fn execute_call(mut self, req: HttpRequest) -> Result<HttpResponse, str> {
@@ -83,30 +114,7 @@ impl<V: SecretVault, T: HttpTransport> ConnectorRuntime for BrokerRuntime<V, T> 
                 .Ok(_) => {},
             }
         }
-        if req.account_handle_id.len() == 0u64 {
-            return Result<HttpResponse, str>.Err("missing account_handle_id")
-        }
-        if !self.vault.has_secret(req.account_handle_id) {
-            return Result<HttpResponse, str>.Err("no credential stored for account handle")
-        }
-        let secret_res: Result<ZeroizingBuffer, str> = self.vault.load_secret(req.account_handle_id)
-        match secret_res {
-            .Err(e) => Result<HttpResponse, str>.Err(redact_secrets(e)),
-            .Ok(secret) => {
-                // Broker injects secret strictly inside the boundary and scrubs immediately after dispatch.
-                let res: Result<HttpResponse, str> = self.transport.execute(req)
-                secret.zeroize()
-                match res {
-                    .Err(e) => Result<HttpResponse, str>.Err(redact_secrets(e)),
-                    .Ok(resp) => Result<HttpResponse, str>.Ok(HttpResponse {
-                        status_code: resp.status_code,
-                        www_authenticate: redact_secrets(resp.www_authenticate),
-                        body: redact_secrets(resp.body),
-                        redacted: true,
-                    }),
-                }
-            },
-        }
+        dispatch_with_isolated_secret(mut self.vault, mut self.transport, req)
     }
 
     fn health_status_json(self) -> str {
@@ -115,35 +123,16 @@ impl<V: SecretVault, T: HttpTransport> ConnectorRuntime for BrokerRuntime<V, T> 
 }
 
 // In-process fallback runtime when socket-activated broker daemon is unavailable.
-pub struct InProcessFallbackRuntime<V: SecretVault, T: HttpTransport> {
-    pub vault: V,
-    pub transport: T,
+pub struct InProcessFallbackRuntime {
+    pub vault: InMemorySecretVault,
+    pub transport: MockHttpTransport,
 }
 
-impl<V: SecretVault, T: HttpTransport> ConnectorRuntime for InProcessFallbackRuntime<V, T> {
+impl ConnectorRuntime for InProcessFallbackRuntime {
     fn runtime_id(self) -> str { "in-process-fallback" }
 
     fn execute_call(mut self, req: HttpRequest) -> Result<HttpResponse, str> {
-        if !self.vault.has_secret(req.account_handle_id) {
-            return Result<HttpResponse, str>.Err("no credential stored for account handle")
-        }
-        let secret_res: Result<ZeroizingBuffer, str> = self.vault.load_secret(req.account_handle_id)
-        match secret_res {
-            .Err(e) => Result<HttpResponse, str>.Err(redact_secrets(e)),
-            .Ok(secret) => {
-                let res: Result<HttpResponse, str> = self.transport.execute(req)
-                secret.zeroize()
-                match res {
-                    .Err(e) => Result<HttpResponse, str>.Err(redact_secrets(e)),
-                    .Ok(resp) => Result<HttpResponse, str>.Ok(HttpResponse {
-                        status_code: resp.status_code,
-                        www_authenticate: redact_secrets(resp.www_authenticate),
-                        body: redact_secrets(resp.body),
-                        redacted: true,
-                    }),
-                }
-            },
-        }
+        dispatch_with_isolated_secret(mut self.vault, mut self.transport, req)
     }
 
     fn health_status_json(self) -> str {

@@ -152,7 +152,7 @@ pub fn tck_report_json(rep: TckReport) -> str {
 @noinline
 pub fn run_all_tcks_json() -> str {
     let v1: InMemorySecretVault = InMemorySecretVault.new()
-    let rt1: BrokerRuntime<InMemorySecretVault, MockHttpTransport> = BrokerRuntime {
+    let rt1: BrokerRuntime = BrokerRuntime {
         config: BrokerConfig.default_for("/tmp/ferro-web-tck"),
         host_uid: 501u32,
         peer: PeerCredentials { uid: 501u32, gid: 20u32, pid: 100u32 },
@@ -163,7 +163,7 @@ pub fn run_all_tcks_json() -> str {
     let r1: TckReport = run_connector_tck(mut rt1, mut v1)
 
     let v2: InMemorySecretVault = InMemorySecretVault.new()
-    let rt2: InProcessFallbackRuntime<InMemorySecretVault, MockHttpTransport> = InProcessFallbackRuntime {
+    let rt2: InProcessFallbackRuntime = InProcessFallbackRuntime {
         vault: InMemorySecretVault.new(),
         transport: MockHttpTransport.new(200u32, "{\"ok\":true}"),
     }
