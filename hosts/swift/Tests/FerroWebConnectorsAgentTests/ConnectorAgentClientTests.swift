@@ -62,7 +62,8 @@ private struct DirectChannel: AgentChannel {
 /// Never answers and ignores cancellation, like a stuck process.
 private struct SilentChannel: AgentChannel {
     func send(_ message: Data) async throws -> Data {
-        while true { try? await Task.sleep(for: .milliseconds(20)) }
+        // Suspends for good. A loop around `Task.sleep` would spin once cancelled and take a thread from other tests.
+        await withUnsafeContinuation { (_: UnsafeContinuation<Data, Never>) in }
     }
 }
 
