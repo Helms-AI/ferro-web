@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ConnectorSignInCoordinator`: one call signs a person in to any MCP, public-client or brokered service and saves the result. It checks `state` and issuer, can be cancelled, and reconnecting keeps the same account.
 - `accessToken(for:)`: returns a working token and renews it in time. Callers in several processes share one refresh, an outage keeps the sign-in, and a revoked sign-in asks the person to connect again.
 - `disconnect(_:)`: always removes the sign-in from this Mac, and asks the service to end the session.
+- `FerroWebConnectorsMCP` with `MCPHTTPClient`: lists and calls the tools of an MCP server as a signed-in account. Reads JSON and event-stream replies, renews a rejected token once, and reopens an ended session once.
 
 ### Fixed
 - Token requests now escape `+` in form bodies, so a code that contains one is no longer corrupted.

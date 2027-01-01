@@ -32,6 +32,7 @@ State files (zero raw tokens in UI or metadata models):
 Strict Swift 6 concurrency (`swift-tools-version: 6.0`):
 - `FerroWebConnectorsKit` — 4-layer registry, Keychain vault (optional shared Access Group), `refresh.lock`, live watcher (`events.jsonl` + `accounts.json`), `ZeroizingBuffer`, single-flight refresh + `invalid_grant` circuit breaker
 - `FerroWebConnectorsOAuth` — RFC 9728/8414/7591/7636/8252 engine & hardened loopback server (CSP-locked, single-use)
+- `FerroWebConnectorsMCP` — MCP client over Streamable HTTP that signs each request, renews a rejected token once and reopens an ended session
 - `FerroWebConnectorsMobbin` — Typed Mobbin client supporting MCP bridge or OAuth lease
 - `FerroWebConnectorsUI` — `ConnectorsManagerView`, `+ Add OAuth / MCP Service` wizard with `.well-known` discovery, `AccountSwitcher`, `MobbinReferenceBrowserView`
 
