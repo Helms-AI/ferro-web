@@ -9,7 +9,7 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32.png" sizes="32x32" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="preload" as="image" href="/images/hot.avif" type="image/avif" />
+    <link rel="preload" as="image" href="/images/vault-open.avif" type="image/avif" />
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
@@ -20,9 +20,11 @@
     </header>
     <main id="main">
       <section class="hero" aria-labelledby="title">
-        <div class="lock">
-          <img src="/images/cold.avif" width="1664" height="936" alt="A steel lock, cut open. A key is in it, and twelve pins rest on the key. The pin of the chosen service glows red." fetchpriority="high" />
-          <div class="heat" aria-hidden="true"></div>
+        <div class="vault" role="img" aria-label="A worker in a grey jacket guards a round steel vault at night. Its head is the Ferro Web logo, a steel block with a red keyhole.">
+          <img data-for="open" src="/images/vault-open.avif" width="2200" height="1238" alt="" fetchpriority="high" />
+          <img data-for="badge" src="/images/vault-badge.avif" width="2200" height="1238" alt="" />
+          <img data-for="broker" src="/images/vault-broker.avif" width="2200" height="1238" alt="" />
+          <img data-for="shut" src="/images/vault-shut.avif" width="2200" height="1238" alt="" />
         </div>
         <div class="words">
           <h1 id="title">One call signs them in.</h1>
@@ -31,20 +33,20 @@
         </div>
         <form class="choose">
           <fieldset>
-            <legend>Choose a service to see what it needs from you</legend>
+            <legend>Choose a service to see what it needs</legend>
             <div class="names">
-              <label><input type="radio" name="service" value="mobbin" data-pin="35.07" data-head="Nothing to set up." data-text="The service registers your app by itself. This works on the first run." data-link="docs/services/#nothing-to-set-up" data-says="See how" /><span>Mobbin</span></label>
-              <label><input type="radio" name="service" value="linear" data-pin="39.69" data-head="Nothing to set up." data-text="The service registers your app by itself. This works on the first run." data-link="docs/services/#nothing-to-set-up" data-says="See how" checked /><span>Linear</span></label>
-              <label><input type="radio" name="service" value="jira" data-pin="44.41" data-head="Nothing to set up." data-text="The service registers your app by itself. This works on the first run." data-link="docs/services/#nothing-to-set-up" data-says="See how" /><span>Jira</span></label>
-              <label><input type="radio" name="service" value="notion" data-pin="49.04" data-head="Nothing to set up." data-text="The service registers your app by itself. This works on the first run." data-link="docs/services/#nothing-to-set-up" data-says="See how" /><span>Notion</span></label>
-              <label><input type="radio" name="service" value="google-drive" data-pin="53.76" data-head="Register your app once." data-text="The service gives you a client ID. It isn’t a secret, so it can go in the app." data-link="docs/registered-apps/" data-says="Register your app" /><span>Google Drive</span></label>
-              <label><input type="radio" name="service" value="dropbox" data-pin="58.41" data-head="Register your app once." data-text="The service gives you a client ID. It isn’t a secret, so it can go in the app." data-link="docs/registered-apps/" data-says="Register your app" /><span>Dropbox</span></label>
-              <label><input type="radio" name="service" value="onedrive" data-pin="63.16" data-head="Register your app once." data-text="The service gives you a client ID. It isn’t a secret, so it can go in the app." data-link="docs/registered-apps/" data-says="Register your app" /><span>OneDrive</span></label>
-              <label><input type="radio" name="service" value="figma" data-pin="67.82" data-head="Register your app, and run a broker." data-text="This service wants a secret. A small server of yours keeps it, so the app never has it." data-link="docs/broker/" data-says="What a broker does" /><span>Figma</span></label>
-              <label><input type="radio" name="service" value="github" data-pin="72.51" data-head="Register your app, and run a broker." data-text="This service wants a secret. A small server of yours keeps it, so the app never has it." data-link="docs/broker/" data-says="What a broker does" /><span>GitHub</span></label>
-              <label><input type="radio" name="service" value="canva" data-pin="77.22" data-head="Register your app, and run a broker." data-text="This service wants a secret. A small server of yours keeps it, so the app never has it." data-link="docs/broker/" data-says="What a broker does" /><span>Canva</span></label>
-              <label><input type="radio" name="service" value="claude-design" data-pin="81.94" data-head="Not through this call." data-text="Claude Design signs in through the claude command. Ferro Web lists it, and signIn refuses it." data-link="docs/services/#the-other-two" data-says="Why" /><span>Claude Design</span></label>
-              <label><input type="radio" name="service" value="s3" data-pin="86.51" data-head="Not through this call." data-text="S3 uses access keys, not a browser. Ferro Web lists it, and signIn refuses it." data-link="docs/services/#the-other-two" data-says="Why" /><span>S3-Compatible</span></label>
+              <label><input type="radio" name="service" value="mobbin" data-needs="open" data-head="Nothing to set up." data-text="The service registers your app by itself. This works on the first run." data-link="docs/services/#nothing-to-set-up" data-says="See how" /><span>Mobbin</span></label>
+              <label><input type="radio" name="service" value="linear" data-needs="open" data-head="Nothing to set up." data-text="The service registers your app by itself. This works on the first run." data-link="docs/services/#nothing-to-set-up" data-says="See how" checked /><span>Linear</span></label>
+              <label><input type="radio" name="service" value="jira" data-needs="open" data-head="Nothing to set up." data-text="The service registers your app by itself. This works on the first run." data-link="docs/services/#nothing-to-set-up" data-says="See how" /><span>Jira</span></label>
+              <label><input type="radio" name="service" value="notion" data-needs="open" data-head="Nothing to set up." data-text="The service registers your app by itself. This works on the first run." data-link="docs/services/#nothing-to-set-up" data-says="See how" /><span>Notion</span></label>
+              <label><input type="radio" name="service" value="google-drive" data-needs="badge" data-head="Register your app once." data-text="The service gives you a client ID. It isn’t a secret, so it can go in the app." data-link="docs/registered-apps/" data-says="Register your app" /><span>Google Drive</span></label>
+              <label><input type="radio" name="service" value="dropbox" data-needs="badge" data-head="Register your app once." data-text="The service gives you a client ID. It isn’t a secret, so it can go in the app." data-link="docs/registered-apps/" data-says="Register your app" /><span>Dropbox</span></label>
+              <label><input type="radio" name="service" value="onedrive" data-needs="badge" data-head="Register your app once." data-text="The service gives you a client ID. It isn’t a secret, so it can go in the app." data-link="docs/registered-apps/" data-says="Register your app" /><span>OneDrive</span></label>
+              <label><input type="radio" name="service" value="figma" data-needs="broker" data-head="Register your app, and run a broker." data-text="This service wants a secret. A small server of yours keeps it, so the app never has it." data-link="docs/broker/" data-says="What a broker does" /><span>Figma</span></label>
+              <label><input type="radio" name="service" value="github" data-needs="broker" data-head="Register your app, and run a broker." data-text="This service wants a secret. A small server of yours keeps it, so the app never has it." data-link="docs/broker/" data-says="What a broker does" /><span>GitHub</span></label>
+              <label><input type="radio" name="service" value="canva" data-needs="broker" data-head="Register your app, and run a broker." data-text="This service wants a secret. A small server of yours keeps it, so the app never has it." data-link="docs/broker/" data-says="What a broker does" /><span>Canva</span></label>
+              <label><input type="radio" name="service" value="claude-design" data-needs="shut" data-head="Not through this call." data-text="Claude Design signs in through the claude command. Ferro Web lists it, and signIn refuses it." data-link="docs/services/#the-other-two" data-says="Why it is refused" /><span>Claude Design</span></label>
+              <label><input type="radio" name="service" value="s3" data-needs="shut" data-head="Not through this call." data-text="S3 uses access keys, not a browser. Ferro Web lists it, and signIn refuses it." data-link="docs/services/#the-other-two" data-says="Why it is refused" /><span>S3-Compatible</span></label>
             </div>
           </fieldset>
           <div class="answer" role="status"><h2 class="needs">Nothing to set up.</h2><p class="why">The service registers your app by itself. This works on the first run.</p><p class="alone"><a class="how" href="docs/services/#nothing-to-set-up">See how</a></p></div>
@@ -52,14 +54,31 @@
         </form>
       </section>
 
-      <section class="steps" id="steps" data-theme="light" aria-labelledby="steps-title">
-        <h2 id="steps-title">What happens in between</h2>
-        <ol>
-          <li><h3>It finds out how</h3><p>Some services say where to sign in. For the rest, the address comes with the package.</p></li>
-          <li><h3>The browser opens</h3><p>The person signs in on the service’s own page. They never type a password into your app.</p></li>
-          <li><h3>It checks the reply</h3><p>The reply comes to this Mac, once. It must belong to this sign-in, and to the right service.</p></li>
-          <li><h3>Keychain keeps it</h3><p>You get a handle for the account. Ask for a token when you need one, and it’s renewed in time.</p></li>
-        </ol>
+      <section class="scene" id="steps" aria-labelledby="browser-title">
+        <div class="pic"><img src="/images/browser.avif" width="2200" height="1238" alt="The worker turns away from a desk with a glowing screen, and covers its eyes." loading="lazy" /><p class="screen" aria-hidden="true">Sign in to<b class="service">Linear</b></p></div>
+        <div class="words">
+          <h2 id="browser-title">Your app never sees a password</h2>
+          <p>Ferro Web finds out where the service signs people in, and opens that page in their own browser. The person types it there, and nowhere else.</p>
+        </div>
+      </section>
+
+      <section class="scene left" aria-labelledby="check-title">
+        <div class="pic"><img src="/images/check.avif" width="2200" height="1238" alt="The worker holds a loupe over the red seal of a steel envelope." loading="lazy" /></div>
+        <div class="words">
+          <h2 id="check-title">It checks every reply</h2>
+          <p>The reply comes to this Mac, once. It must belong to this sign-in, and to the right service. Anything else is rejected.</p>
+          <p class="alone"><a href="docs/errors/">What gets rejected, and why</a></p>
+        </div>
+      </section>
+
+      <section class="scene" id="kept" aria-labelledby="kept-title">
+        <div class="pic"><img src="/images/kept.avif" width="2200" height="1238" alt="The worker puts a glowing red key into a steel deposit box." loading="lazy" /></div>
+        <div class="words">
+          <h2 id="kept-title">Keychain keeps the keys</h2>
+          <p>Your app’s screens work with names and handles. The tokens open only while the Mac is unlocked, and never move to another Mac.</p>
+          <p>Print a token by accident, and your log shows that it was hidden. Sign out, and it’s gone from this Mac, even offline.</p>
+          <p class="alone"><a href="docs/storage/">What is saved, and where</a></p>
+        </div>
       </section>
 
       <section class="code-side" aria-labelledby="code-title">
@@ -77,14 +96,6 @@
     ))
 
 let account = try await signIn.signIn(providerID: &quot;linear&quot;)</code></pre>
-      </section>
-
-      <section class="kept" id="kept" aria-labelledby="kept-title">
-        <h2 id="kept-title">The list of accounts holds no keys.</h2>
-        <div class="pair">
-          <p>Your app’s screens work with names and handles. The tokens stay in Keychain. They open only while the Mac is unlocked, and never move to another Mac.</p>
-          <p>Print a token by accident, and your log shows that it was hidden. Sign out, and it’s gone from this Mac, even offline. <a href="docs/storage/">What is saved, and where</a></p>
-        </div>
       </section>
 
       <section class="ready" data-theme="light" aria-labelledby="ready-title">
@@ -109,7 +120,9 @@ let account = try await signIn.signIn(providerID: &quot;linear&quot;)</code></pr
         <p class="alone"><a href="docs/errors/">All the messages</a></p>
       </section>
 
-      <section id="install" class="end" data-theme="light" aria-labelledby="install-title">
+      <section id="install" class="end" aria-labelledby="install-title">
+        <img src="/images/end.avif" width="1200" height="1800" alt="The worker stands before the open vault, and holds out a key." loading="lazy" />
+        <div class="words">
         <h2 id="install-title">Cut your own key</h2>
         <p>For macOS 14 and Swift 6. This downloads the package and builds it. <a href="docs/install/#add-it-to-your-package">Then add it to your app</a></p>
         <div class="code line"><pre tabindex="0"><code>git clone --depth 1 --branch v0.3.0 https://github.com/Helms-AI/ferro-web.git &amp;&amp; swift build --package-path ferro-web/hosts/swift</code></pre><button type="button" data-copy>Copy</button></div>
@@ -119,8 +132,9 @@ let account = try await signIn.signIn(providerID: &quot;linear&quot;)</code></pr
           <a href="docs/tokens/"><strong>Get a token</strong>For the calls you make yourself.</a>
           <a href="docs/limits/"><strong>Known limits</strong>What 0.3.0 doesn’t do.</a>
         </nav>
+        </div>
       </section>
     </main>
-    <footer data-theme="light"><p>Ferro Web is made by Helms AI. The services belong to their owners.</p><p><a href="https://github.com/Helms-AI/ferro-web">Source</a><a href="docs/limits/">Known limits</a><a href="https://ferro.helms.ai">More from Ferro</a></p></footer>
+    <footer><p>Ferro Web is made by Helms AI. Other names and logos belong to their owners.</p><p><a href="https://github.com/Helms-AI/ferro-web">Source</a><a href="docs/limits/">Known limits</a><a href="https://ferro.helms.ai">More from Ferro</a></p></footer>
   </body>
 </html>
