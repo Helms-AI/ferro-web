@@ -33,6 +33,16 @@ public struct GrantsDocument: Codable, Equatable, Sendable {
     }
 }
 
+public struct AccountConnection: Equatable, Sendable {
+    public let account: AccountRecord
+    public let isNew: Bool
+
+    public init(account: AccountRecord, isNew: Bool) {
+        self.account = account
+        self.isNew = isNew
+    }
+}
+
 /// Manages metadata-only `accounts.json` (0600), `grants.json` (0600), `events.jsonl`, `audit.jsonl`, and dead-letter entries.
 public final class ConnectorMetadataStore: @unchecked Sendable {
     private let lock = NSLock()
@@ -103,8 +113,13 @@ public final class ConnectorMetadataStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var accounts = (try? Data(contentsOf: accountsURL))
             .flatMap { (try? JSONDecoder().decode(AccountsDocument.self, from: $0))?.accounts } ?? []
-        let seq = UInt64(accounts.count + 1)
-        let handle = try AccountHandleID.make(providerID: providerID, label: label, sequence: seq)
+        let taken = Set(accounts.map(\.accountHandleID))
+        var seq = UInt64(accounts.count + 1)
+        var handle = try AccountHandleID.make(providerID: providerID, label: label, sequence: seq)
+        while taken.contains(handle.value) {
+            seq += 1
+            handle = try AccountHandleID.make(providerID: providerID, label: label, sequence: seq)
+        }
         let hasDefault = accounts.contains { $0.providerID == providerID && $0.isDefault }
         let shouldDefault = makeDefault || !hasDefault
         if shouldDefault {
@@ -128,6 +143,18 @@ public final class ConnectorMetadataStore: @unchecked Sendable {
         let data = try encoder.encode(doc)
         try writeProtectedFile(data, to: accountsURL)
         return record
+    }
+
+    /// Marks the account with this label as connected, and adds it first when there is none.
+    public func connectAccount(providerID: String, label: String, authSource: String) throws -> AccountConnection {
+        if let existing = loadAccounts().first(where: { $0.providerID == providerID && $0.label == label }) {
+            try updateStatus(handleID: existing.accountHandleID, status: .connected)
+            let updated = loadAccounts().first { $0.accountHandleID == existing.accountHandleID }
+            return AccountConnection(account: updated ?? existing, isNew: false)
+        }
+        return AccountConnection(
+            account: try addAccount(providerID: providerID, label: label, authSource: authSource), isNew: true
+        )
     }
 
     public func setDefaultAccount(handleID: String) throws {
@@ -160,7 +187,11 @@ public final class ConnectorMetadataStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var accounts = (try? Data(contentsOf: accountsURL))
             .flatMap { (try? JSONDecoder().decode(AccountsDocument.self, from: $0))?.accounts } ?? []
+        let removed = accounts.first { $0.accountHandleID == handleID }
         accounts.removeAll { $0.accountHandleID == handleID }
+        if let removed, removed.isDefault, let next = accounts.firstIndex(where: { $0.providerID == removed.providerID }) {
+            accounts[next].isDefault = true
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try writeProtectedFile(try encoder.encode(AccountsDocument(accounts: accounts)), to: accountsURL)

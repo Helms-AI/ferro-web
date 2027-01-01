@@ -8,6 +8,7 @@ public enum SecretRedactor {
             (#"(?i)\bBasic\s+[A-Za-z0-9+/=]{6,}"#, "Basic [REDACTED]", []),
             (#"(?i)(?:x-api-key|anthropic-api-key)\s*[:=]\s*[^\s"',;&}\])]+"#, "[REDACTED]", []),
             (#"(?i)(oauth_token|access_token|refresh_token|api_key|client_secret)=[^\s"',;&}\])]+"#, "$1=[REDACTED]", []),
+            (#"(?i)"(access_token|refresh_token|id_token|client_secret|api_key|code_verifier)"\s*:\s*"(?:[^"\\]|\\.)*""#, #""$1":"[REDACTED]""#, []),
             (#"\b(?:sk-[A-Za-z0-9_\-]+|ghp_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|ghu_[A-Za-z0-9_]+|ghs_[A-Za-z0-9_]+|ghr_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|figd_[A-Za-z0-9_\-]+|xox[bp]-[A-Za-z0-9\-]+|AKIA[0-9A-Z]{16})\b"#, "[REDACTED]", []),
         ]
         return defs.compactMap { pat, tmpl, opts in
