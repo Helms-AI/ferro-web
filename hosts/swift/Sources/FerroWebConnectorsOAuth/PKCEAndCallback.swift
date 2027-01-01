@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import Security
+import FerroWebConnectorsKit
 
 public struct PKCEPair: Equatable, Sendable {
     public let verifier: String
@@ -70,19 +71,23 @@ public struct ValidatedOAuthCallback: Equatable, Sendable {
 }
 
 public enum OAuthCallbackValidator {
-    /// Never injects `prompt=consent`.
+    private static let protocolFields: Set<String> = [
+        "response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "state", "resource", "scope",
+    ]
+
+    /// Never injects `prompt=consent`. Extra parameters cannot replace a protocol field.
     public static func buildAuthorizationURL(
         authorizationEndpoint: URL,
         clientID: String,
         redirectURI: String,
         codeChallenge: String,
         state: String,
-        resource: String,
-        scope: String? = nil
+        resource: String?,
+        scope: String? = nil,
+        extraParameters: [AuthorizeParameter] = []
     ) throws -> URL {
         _ = try OAuthDiscovery.validateURL(authorizationEndpoint.absoluteString, allowLoopbackHTTP: true)
         _ = try OAuthDiscovery.validateURL(redirectURI, allowLoopbackHTTP: true)
-        let canonResource = try OAuthDiscovery.canonicalResourceURI(resource)
         guard var comps = URLComponents(url: authorizationEndpoint, resolvingAgainstBaseURL: false) else {
             throw OAuthError.invalidURL("Invalid authorization endpoint.")
         }
@@ -94,12 +99,19 @@ public enum OAuthCallbackValidator {
             URLQueryItem(name: "code_challenge", value: codeChallenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "state", value: state),
-            URLQueryItem(name: "resource", value: canonResource),
         ])
+        if let resource, !resource.isEmpty {
+            items.append(URLQueryItem(name: "resource", value: try OAuthDiscovery.canonicalResourceURI(resource)))
+        }
         if let scope, !scope.isEmpty {
             items.append(URLQueryItem(name: "scope", value: scope))
         }
+        for extra in extraParameters where !protocolFields.contains(extra.name) {
+            items.append(URLQueryItem(name: extra.name, value: extra.value))
+        }
         comps.queryItems = items
+        // `URLComponents` leaves `+` as is, and servers read that as a space.
+        comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = comps.url else {
             throw OAuthError.invalidURL("Could not construct authorization URL.")
         }

@@ -65,6 +65,7 @@ public struct AuthServerMetadata: Equatable, Sendable {
     public let tokenEndpoint: URL
     public let registrationEndpoint: URL?
     public let deviceAuthorizationEndpoint: URL?
+    public let revocationEndpoint: URL?
     public let codeChallengeMethodsSupported: [String]
     public let clientIDMetadataDocumentSupported: Bool
     public let authorizationResponseIssParameterSupported: Bool
@@ -75,6 +76,7 @@ public struct AuthServerMetadata: Equatable, Sendable {
         tokenEndpoint: URL,
         registrationEndpoint: URL? = nil,
         deviceAuthorizationEndpoint: URL? = nil,
+        revocationEndpoint: URL? = nil,
         codeChallengeMethodsSupported: [String],
         clientIDMetadataDocumentSupported: Bool = false,
         authorizationResponseIssParameterSupported: Bool = false
@@ -84,6 +86,7 @@ public struct AuthServerMetadata: Equatable, Sendable {
         self.tokenEndpoint = tokenEndpoint
         self.registrationEndpoint = registrationEndpoint
         self.deviceAuthorizationEndpoint = deviceAuthorizationEndpoint
+        self.revocationEndpoint = revocationEndpoint
         self.codeChallengeMethodsSupported = codeChallengeMethodsSupported
         self.clientIDMetadataDocumentSupported = clientIDMetadataDocumentSupported
         self.authorizationResponseIssParameterSupported = authorizationResponseIssParameterSupported
@@ -309,12 +312,14 @@ public enum OAuthDiscovery {
         }
         let regURL = try (obj["registration_endpoint"] as? String).flatMap { try validateURL($0, allowLoopbackHTTP: allowLoopback) }
         let devURL = try (obj["device_authorization_endpoint"] as? String).flatMap { try validateURL($0, allowLoopbackHTTP: allowLoopback) }
+        let revokeURL = try (obj["revocation_endpoint"] as? String).flatMap { try validateURL($0, allowLoopbackHTTP: allowLoopback) }
         return AuthServerMetadata(
             issuer: issuer,
             authorizationEndpoint: authURL,
             tokenEndpoint: tokURL,
             registrationEndpoint: regURL,
             deviceAuthorizationEndpoint: devURL,
+            revocationEndpoint: revokeURL,
             codeChallengeMethodsSupported: methods,
             clientIDMetadataDocumentSupported: (obj["client_id_metadata_document_supported"] as? Bool) ?? false,
             authorizationResponseIssParameterSupported: (obj["authorization_response_iss_parameter_supported"] as? Bool) ?? false

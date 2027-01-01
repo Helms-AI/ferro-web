@@ -16,10 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SignInFailure`: one named case, stable code and plain message for each way a sign-in can fail.
 - Catalog key `sign_in`: every one of the 12 services now declares its sign-in method, endpoints, scopes and redirect policy. An unknown or incomplete method is treated as "not offered".
 - `EmbeddedProviderCatalog`: the catalog compiled into the Swift library, checked against `catalog/providers.json` by a test.
+- `ConnectorSignInCoordinator`: one call signs a person in to any MCP, public-client or brokered service and saves the result. It checks `state` and issuer, can be cancelled, and reconnecting keeps the same account.
 
 ### Fixed
 - Token requests now escape `+` in form bodies, so a code that contains one is no longer corrupted.
 - `SecretRedactor` masks tokens inside JSON bodies, and `dump` no longer prints the bytes of a `ZeroizingBuffer`.
+- The loopback server no longer spends its single use on a browser's idle connection or site-icon request, and fixed redirect ports no longer fall back to a random port.
+- A new account can no longer receive the handle of an existing one after another account was removed.
 
 ## [0.2.0] - 2026-12-31
 

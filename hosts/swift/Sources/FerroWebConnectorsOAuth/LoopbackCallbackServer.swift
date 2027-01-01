@@ -20,16 +20,23 @@ public final class LoopbackCallbackServer: @unchecked Sendable {
     public var redirectURI: String? {
         lock.lock(); defer { lock.unlock() }
         guard assignedPort > 0 else { return nil }
-        return "http://127.0.0.1:\(assignedPort)/oauth/callback"
+        return Self.redirectURI(port: assignedPort)
     }
 
-    public func start(callbackPorts: [UInt16] = []) throws -> UInt16 {
+    private static let callbackPath = "/oauth/callback"
+
+    public static func redirectURI(port: UInt16) -> String {
+        "http://127.0.0.1:\(port)\(callbackPath)"
+    }
+
+    /// Tries `callbackPorts` in order. Falls back to any free port unless the provider compares the exact address.
+    public func start(callbackPorts: [UInt16] = [], allowAnyPort: Bool = true) throws -> UInt16 {
         lock.lock(); defer { lock.unlock() }
         if listenFD >= 0 && assignedPort > 0 { return assignedPort }
         consumed = false
 
         var lastErrno: Int32 = 0
-        for candidate in callbackPorts + [0] {
+        for candidate in callbackPorts + (allowAnyPort ? [0] : []) {
             let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
             guard fd >= 0 else {
                 lastErrno = errno
@@ -114,7 +121,18 @@ public final class LoopbackCallbackServer: @unchecked Sendable {
                 guard Darwin.poll(&pfd, 1, 100) > 0 else { return -1 }
                 return Darwin.accept(fd, nil, nil)
             }.value
-            if accepted < 0 { continue }
+            if accepted < 0 {
+                // Another task closed the server, so no reply can arrive.
+                guard lock.withLock({ listenFD == fd }) else { return .failure(.loopbackTimeout) }
+                continue
+            }
+            // Browsers open idle connections and ask for a site icon. Only the callback itself is single-use.
+            guard let target = await Task.detached(priority: .userInitiated, operation: {
+                Self.readCallbackTarget(clientFD: accepted)
+            }).value else {
+                Darwin.close(accepted)
+                continue
+            }
 
             let alreadyConsumed: Bool = lock.withLock {
                 let prev = consumed
@@ -131,6 +149,7 @@ public final class LoopbackCallbackServer: @unchecked Sendable {
             }
             return Self.handleClient(
                 clientFD: accepted,
+                callback: target,
                 expectedState: expectedState,
                 expectedIssuer: expectedIssuer,
                 requireIssuer: requireIssuer
@@ -168,32 +187,40 @@ public final class LoopbackCallbackServer: @unchecked Sendable {
         return response
     }
 
+    /// Reads one request. Answers and returns `nil` when it is not the sign-in callback.
+    private static func readCallbackTarget(clientFD: Int32) -> URLComponents? {
+        var noSignal: Int32 = 1
+        setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+        var patience = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, &patience, socklen_t(MemoryLayout<timeval>.size))
+
+        var received: [UInt8] = []
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        while received.count < 32_768, !received.contains(0x0A) {
+            let count = Darwin.recv(clientFD, &buffer, buffer.count, 0)
+            guard count > 0 else { return nil }
+            received.append(contentsOf: buffer.prefix(count))
+        }
+        let firstLine = String(decoding: received, as: UTF8.self).split(whereSeparator: \.isNewline).first ?? ""
+        let parts = firstLine.split(separator: " ")
+        guard parts.count >= 2, parts[0] == "GET",
+              let target = URLComponents(string: "http://127.0.0.1\(parts[1])"), target.path == callbackPath else {
+            sendHTTP(clientFD: clientFD, status: "404 Not Found", title: "Not Found", message: "This address only completes a sign-in.")
+            return nil
+        }
+        return target
+    }
+
     private static func handleClient(
         clientFD: Int32,
+        callback: URLComponents,
         expectedState: String,
         expectedIssuer: String?,
         requireIssuer: Bool
     ) -> Result<ValidatedOAuthCallback, OAuthError> {
-        var buffer = [UInt8](repeating: 0, count: 8192)
-        let n = Darwin.recv(clientFD, &buffer, buffer.count, 0)
-        guard n > 0 else {
-            sendHTTP(clientFD: clientFD, status: "400 Bad Request", title: "Invalid Request", message: "No callback data received.")
-            return .failure(.invalidCallback("Empty loopback callback request."))
-        }
-        let text = String(decoding: buffer.prefix(n), as: UTF8.self)
-        guard let firstLine = text.split(whereSeparator: \.isNewline).first else {
-            sendHTTP(clientFD: clientFD, status: "400 Bad Request", title: "Invalid Request", message: "Malformed HTTP callback.")
-            return .failure(.invalidCallback("Malformed HTTP callback."))
-        }
-        let parts = firstLine.split(separator: " ")
-        guard parts.count >= 2,
-              let comps = URLComponents(string: "http://127.0.0.1\(parts[1])") else {
-            sendHTTP(clientFD: clientFD, status: "400 Bad Request", title: "Invalid Callback", message: "Could not parse callback URL.")
-            return .failure(.invalidCallback("Could not parse callback URL."))
-        }
         do {
             let validated = try OAuthCallbackValidator.validate(
-                queryItems: comps.queryItems ?? [],
+                queryItems: callback.queryItems ?? [],
                 expectedState: expectedState,
                 expectedIssuer: expectedIssuer,
                 requireIssuer: requireIssuer
