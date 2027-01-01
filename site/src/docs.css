@@ -50,10 +50,10 @@ figure img { width: 100%; height: auto; border-radius: var(--radius-sm, 4px); }
 figcaption { margin-top: 8px; color: var(--color-ink-muted, var(--color-text-secondary, currentColor)); font-size: 1rem; }
 .docs-list { display: grid; gap: 10px; }
 .docs-list dt { font-weight: 600; }
-.docs-list dt a { display: inline-flex; align-items: center; min-height: 44px; }
+.docs-list dt a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
 .docs-list dd { color: var(--color-ink-muted, var(--color-text-secondary, currentColor)); }
 .docs-step { display: flex; justify-content: space-between; gap: 24px; margin-top: 72px; padding-top: 24px; border-top: 1px solid color-mix(in oklab, var(--color-border), transparent 65%); }
-.docs-step a { display: grid; font-weight: 600; text-decoration: none; }
+.docs-step a { display: grid; min-width: 44px; font-weight: 600; text-decoration: none; }
 .docs-step a:hover { text-decoration: underline; }
 .docs-step a span { font-weight: 400; color: var(--color-ink-muted, var(--color-text-secondary, currentColor)); }
 .docs-step a:last-child { text-align: right; }
