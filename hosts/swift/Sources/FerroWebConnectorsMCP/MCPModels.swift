@@ -96,6 +96,7 @@ public enum MCPClientFailure: Error, LocalizedError, Equatable, Sendable {
         case .notConnected: self = .notConnected
         case .needsSignIn: self = .needsSignIn
         case .temporarilyUnavailable: self = .unreachable
+        case .scopeNotGranted: self = .forbidden
         }
     }
 

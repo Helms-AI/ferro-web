@@ -165,8 +165,28 @@ public actor ConnectorSignInCoordinator {
         markNeedsSignIn(account)
     }
 
+    /// Every connected account, without tokens.
+    public func accounts() -> [AccountRecord] {
+        environment.metadata.loadAccounts()
+    }
+
+    /// Lends the account's access token for at most `maximumLifetime` seconds. Throws an `AccessTokenFailure`.
+    public func lease(
+        for account: AccountHandleID, scopes: [String], maximumLifetime: TimeInterval = 300
+    ) async throws -> AccessTokenLease {
+        let grant = try await currentGrant(for: account)
+        if let granted = grant.scope, !StoredGrant.scopeSet(granted).isSuperset(of: scopes) {
+            throw AccessTokenFailure.scopeNotGranted
+        }
+        guard let providerID = record(for: account)?.providerID else { throw AccessTokenFailure.notConnected }
+        return AccessTokenLease(
+            providerID: providerID, account: account, accessToken: grant.accessToken, scopes: scopes,
+            tokenExpiresAt: grant.expiresAt, maximumLifetime: maximumLifetime, now: environment.now()
+        )
+    }
+
     /// The saved grant, renewed first when its access token is about to expire.
-    func currentGrant(for account: AccountHandleID) async throws -> StoredGrant {
+    private func currentGrant(for account: AccountHandleID) async throws -> StoredGrant {
         let grant = try savedGrant(for: account)
         let now = environment.now()
         guard let expiresAt = grant.expiresAt, expiresAt <= now.addingTimeInterval(Self.renewalMargin) else { return grant }

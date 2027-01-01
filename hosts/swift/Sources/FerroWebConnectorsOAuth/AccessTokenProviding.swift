@@ -16,12 +16,15 @@ public enum AccessTokenFailure: String, Error, LocalizedError, Equatable, Codabl
     case needsSignIn = "needs_sign_in"
     /// The service or network is down. The sign-in is kept.
     case temporarilyUnavailable = "temporarily_unavailable"
+    /// The person signed in, but did not allow this much access.
+    case scopeNotGranted = "scope_not_granted"
 
     public var errorDescription: String? {
         switch self {
         case .notConnected: return "This account is not connected."
         case .needsSignIn: return "The sign-in has expired. Connect the service again."
         case .temporarilyUnavailable: return "The service cannot be reached right now. Try again later."
+        case .scopeNotGranted: return "This sign-in does not allow that access. Connect the service again to allow it."
         }
     }
 }
