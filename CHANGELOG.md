@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `HTTPTransport`: one replaceable network seam for the sign-in engine. The live transport keeps no cookies and never forwards a code, token or secret to a redirect target.
 - `StoredGrant` and `GrantVault`: one Keychain item per account holds both tokens, their expiry and the endpoints needed to renew or revoke them.
 - `TokenEndpointClient`: code exchange, refresh and RFC 7009 revocation, either directly with the provider or through a token broker that holds the client secret. Refusals are classified, so an expired sign-in is told apart from an outage.
+- `RegistrarChain`: finds a client ID without asking the person, by trying a registered app, then a client metadata document, then self-registration. Registrations are kept in Keychain and reused.
+- `OAuthAppDirectory`: the host app supplies registered OAuth apps. This library ships no client ID and no broker URL.
+- `SignInFailure`: one named case, stable code and plain message for each way a sign-in can fail.
 
 ### Fixed
 - Token requests now escape `+` in form bodies, so a code that contains one is no longer corrupted.
