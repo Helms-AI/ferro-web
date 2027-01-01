@@ -27,7 +27,7 @@ let package = Package(
         ),
         .target(
             name: "FerroWebConnectorsMobbin",
-            dependencies: ["FerroWebConnectorsKit"]
+            dependencies: ["FerroWebConnectorsKit", "FerroWebConnectorsOAuth", "FerroWebConnectorsMCP"]
         ),
         .target(
             name: "FerroWebConnectorsUI",
@@ -56,7 +56,7 @@ let package = Package(
         ),
         .testTarget(
             name: "FerroWebConnectorsMobbinTests",
-            dependencies: ["FerroWebConnectorsMobbin", "FerroWebConnectorsKit"]
+            dependencies: ["FerroWebConnectorsMobbin", "FerroWebConnectorsOAuth", "FerroWebConnectorsKit", "FerroWebConnectorsTestSupport"]
         ),
         .testTarget(
             name: "FerroWebConnectorsUITests",
