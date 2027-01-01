@@ -11,6 +11,7 @@ public struct StoredGrant: Sendable {
     public let scope: String?
     public let issuer: String
     public let clientID: String
+    public let clientAuth: TokenEndpointAuth
     /// RFC 8707 resource the token is bound to, if the service uses one.
     public let resource: String?
     public let tokenEndpoint: URL
@@ -23,6 +24,7 @@ public struct StoredGrant: Sendable {
         scope: String?,
         issuer: String,
         clientID: String,
+        clientAuth: TokenEndpointAuth,
         resource: String?,
         tokenEndpoint: URL,
         revocationEndpoint: URL?
@@ -33,6 +35,7 @@ public struct StoredGrant: Sendable {
         self.scope = scope
         self.issuer = issuer
         self.clientID = clientID
+        self.clientAuth = clientAuth
         self.resource = resource
         self.tokenEndpoint = tokenEndpoint
         self.revocationEndpoint = revocationEndpoint
@@ -52,6 +55,7 @@ extension StoredGrant: Codable {
         case scope
         case issuer
         case clientID = "client_id"
+        case clientAuth = "client_auth"
         case resource
         case tokenEndpoint = "token_endpoint"
         case revocationEndpoint = "revocation_endpoint"
@@ -66,6 +70,7 @@ extension StoredGrant: Codable {
             scope: try c.decodeIfPresent(String.self, forKey: .scope),
             issuer: try c.decode(String.self, forKey: .issuer),
             clientID: try c.decode(String.self, forKey: .clientID),
+            clientAuth: try c.decode(TokenEndpointAuth.self, forKey: .clientAuth),
             resource: try c.decodeIfPresent(String.self, forKey: .resource),
             tokenEndpoint: try c.decode(URL.self, forKey: .tokenEndpoint),
             revocationEndpoint: try c.decodeIfPresent(URL.self, forKey: .revocationEndpoint)
@@ -86,6 +91,7 @@ extension StoredGrant: Codable {
         try c.encodeIfPresent(scope, forKey: .scope)
         try c.encode(issuer, forKey: .issuer)
         try c.encode(clientID, forKey: .clientID)
+        try c.encode(clientAuth, forKey: .clientAuth)
         try c.encodeIfPresent(resource, forKey: .resource)
         try c.encode(tokenEndpoint, forKey: .tokenEndpoint)
         try c.encodeIfPresent(revocationEndpoint, forKey: .revocationEndpoint)

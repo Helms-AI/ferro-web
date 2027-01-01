@@ -10,6 +10,7 @@ final class StoredGrantTests: XCTestCase {
             scope: "openid",
             issuer: "https://auth.example.com",
             clientID: "client-3",
+            clientAuth: .none,
             resource: "https://api.example.com/mcp",
             tokenEndpoint: try XCTUnwrap(URL(string: "https://auth.example.com/token")),
             revocationEndpoint: URL(string: "https://auth.example.com/revoke")

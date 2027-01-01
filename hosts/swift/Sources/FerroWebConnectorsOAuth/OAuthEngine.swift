@@ -41,44 +41,18 @@ public struct LiveOAuthTokenExchanger: OAuthTokenExchanging, Sendable {
         codeVerifier: String,
         resource: String? = nil
     ) async throws -> TokenLeaseResponse {
-        _ = try OAuthDiscovery.validateURL(tokenURL.absoluteString, allowLoopbackHTTP: true)
-        var req = URLRequest(url: tokenURL, timeoutInterval: 20)
-        req.httpMethod = "POST"
-        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        var fields: [(name: String, value: String)] = [
-            ("grant_type", "authorization_code"),
-            ("client_id", clientID),
-            ("code", code),
-            ("redirect_uri", redirectURI),
-            ("code_verifier", codeVerifier),
-        ]
-        if let resource, !resource.isEmpty {
-            fields.append(("resource", resource))
+        do {
+            return try await DirectTokenEndpointClient(transport: transport).exchange(AuthorizationCodeExchange(
+                tokenEndpoint: tokenURL,
+                client: ClientIdentity(clientID: clientID, tokenAuth: .none),
+                code: ZeroizingBuffer(utf8String: code),
+                redirectURI: redirectURI,
+                codeVerifier: ZeroizingBuffer(utf8String: codeVerifier),
+                resource: resource
+            ))
+        } catch let failure as TokenEndpointFailure {
+            throw OAuthError.tokenExchangeFailed(failure.localizedDescription)
         }
-        req.httpBody = FormBody.encode(fields)
-
-        let reply = try await transport.send(req)
-        let data = reply.body
-        guard reply.isSuccess else {
-            let safe = SecretRedactor.redact(String(decoding: data, as: UTF8.self))
-            throw OAuthError.tokenExchangeFailed("Token exchange HTTP \(reply.statusCode): \(safe.prefix(160))")
-        }
-        let text = String(decoding: data, as: UTF8.self)
-        if OAuthDiscovery.hasDuplicateTopLevelKey(in: text) {
-            throw OAuthError.duplicateJSONKey("Duplicate top-level key in token response.")
-        }
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let access = obj["access_token"] as? String, !access.isEmpty else {
-            throw OAuthError.tokenExchangeFailed("OAuth token response did not include access_token.")
-        }
-        let refresh = (obj["refresh_token"] as? String).map { ZeroizingBuffer(utf8String: $0) }
-        return TokenLeaseResponse(
-            accessToken: ZeroizingBuffer(utf8String: access),
-            refreshToken: refresh,
-            expiresInSeconds: obj["expires_in"] as? Int,
-            scope: obj["scope"] as? String
-        )
     }
 }
 
