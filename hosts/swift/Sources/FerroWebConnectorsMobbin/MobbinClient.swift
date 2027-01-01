@@ -33,13 +33,18 @@ public struct MobbinScreen: Identifiable, Equatable, Codable, Sendable {
     public let title: String
     public let platform: MobbinPlatform
     public let imageURL: URL?
+    /// The screen's page on Mobbin, for credit and for opening it there.
+    public let pageURL: URL?
 
-    public init(id: String, appName: String, title: String, platform: MobbinPlatform, imageURL: URL? = nil) {
+    public init(
+        id: String, appName: String, title: String, platform: MobbinPlatform, imageURL: URL? = nil, pageURL: URL? = nil
+    ) {
         self.id = id
         self.appName = appName
         self.title = title
         self.platform = platform
         self.imageURL = imageURL
+        self.pageURL = pageURL
     }
 }
 
@@ -84,11 +89,21 @@ public struct MobbinSearchQuery: Equatable, Sendable {
 public enum MobbinClientError: Error, LocalizedError, Equatable, Sendable {
     case emptyQuery
     case transportError(String)
+    case notConnected
+    case signInExpired
+    /// Carries Mobbin's own explanation when it sent one.
+    case planRequired(String)
+    case unsupportedPlatform(MobbinPlatform)
 
     public var errorDescription: String? {
         switch self {
         case .emptyQuery: return "Enter a search term to browse Mobbin references."
         case .transportError(let msg): return SecretRedactor.redact(msg)
+        case .notConnected: return "Connect Mobbin first. Mobbin needs a Pro, Team or Enterprise plan."
+        case .signInExpired: return "Your Mobbin sign-in has expired. Connect Mobbin again."
+        case .planRequired(let message):
+            return message.isEmpty ? "Mobbin needs a Pro, Team or Enterprise plan." : SecretRedactor.redact(message)
+        case .unsupportedPlatform(let platform): return "Mobbin search does not cover \(platform.displayName). Choose iOS or Web."
         }
     }
 }
