@@ -187,7 +187,11 @@ public final class ConnectorMetadataStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var accounts = (try? Data(contentsOf: accountsURL))
             .flatMap { (try? JSONDecoder().decode(AccountsDocument.self, from: $0))?.accounts } ?? []
+        let removed = accounts.first { $0.accountHandleID == handleID }
         accounts.removeAll { $0.accountHandleID == handleID }
+        if let removed, removed.isDefault, let next = accounts.firstIndex(where: { $0.providerID == removed.providerID }) {
+            accounts[next].isDefault = true
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try writeProtectedFile(try encoder.encode(AccountsDocument(accounts: accounts)), to: accountsURL)
