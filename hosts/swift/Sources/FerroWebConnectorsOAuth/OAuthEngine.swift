@@ -27,7 +27,11 @@ public protocol OAuthTokenExchanging: Sendable {
 }
 
 public struct LiveOAuthTokenExchanger: OAuthTokenExchanging, Sendable {
-    public init() {}
+    private let transport: any HTTPTransport
+
+    public init(transport: any HTTPTransport = URLSessionHTTPTransport()) {
+        self.transport = transport
+    }
 
     public func exchangeCode(
         tokenURL: URL,
@@ -42,24 +46,23 @@ public struct LiveOAuthTokenExchanger: OAuthTokenExchanging, Sendable {
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        var comps = URLComponents()
-        var items = [
-            URLQueryItem(name: "grant_type", value: "authorization_code"),
-            URLQueryItem(name: "client_id", value: clientID),
-            URLQueryItem(name: "code", value: code),
-            URLQueryItem(name: "redirect_uri", value: redirectURI),
-            URLQueryItem(name: "code_verifier", value: codeVerifier),
+        var fields: [(name: String, value: String)] = [
+            ("grant_type", "authorization_code"),
+            ("client_id", clientID),
+            ("code", code),
+            ("redirect_uri", redirectURI),
+            ("code_verifier", codeVerifier),
         ]
         if let resource, !resource.isEmpty {
-            items.append(URLQueryItem(name: "resource", value: resource))
+            fields.append(("resource", resource))
         }
-        comps.queryItems = items
-        req.httpBody = comps.percentEncodedQuery?.data(using: .utf8)
+        req.httpBody = FormBody.encode(fields)
 
-        let (data, response) = try await URLSession.shared.data(for: req)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+        let reply = try await transport.send(req)
+        let data = reply.body
+        guard reply.isSuccess else {
             let safe = SecretRedactor.redact(String(decoding: data, as: UTF8.self))
-            throw OAuthError.tokenExchangeFailed("Token exchange HTTP \(http.statusCode): \(safe.prefix(160))")
+            throw OAuthError.tokenExchangeFailed("Token exchange HTTP \(reply.statusCode): \(safe.prefix(160))")
         }
         let text = String(decoding: data, as: UTF8.self)
         if OAuthDiscovery.hasDuplicateTopLevelKey(in: text) {
@@ -84,15 +87,20 @@ public protocol OAuthMetadataFetching: Sendable {
 }
 
 public struct URLSessionMetadataFetcher: OAuthMetadataFetching, Sendable {
-    public init() {}
+    private let transport: any HTTPTransport
+
+    public init(transport: any HTTPTransport = URLSessionHTTPTransport()) {
+        self.transport = transport
+    }
+
     public func fetch(url: URL) async throws -> Data {
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: req)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw OAuthError.metadataMismatch("HTTP \(http.statusCode) from metadata endpoint.")
+        let reply = try await transport.send(req)
+        guard reply.isSuccess else {
+            throw OAuthError.metadataMismatch("HTTP \(reply.statusCode) from metadata endpoint.")
         }
-        return data
+        return reply.body
     }
 }
 

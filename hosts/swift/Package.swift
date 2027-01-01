@@ -32,13 +32,18 @@ let package = Package(
                 "FerroWebConnectorsMobbin",
             ]
         ),
+        .target(
+            name: "FerroWebConnectorsTestSupport",
+            dependencies: ["FerroWebConnectorsKit", "FerroWebConnectorsOAuth"],
+            path: "Tests/FerroWebConnectorsTestSupport"
+        ),
         .testTarget(
             name: "FerroWebConnectorsKitTests",
             dependencies: ["FerroWebConnectorsKit"]
         ),
         .testTarget(
             name: "FerroWebConnectorsOAuthTests",
-            dependencies: ["FerroWebConnectorsOAuth", "FerroWebConnectorsKit"]
+            dependencies: ["FerroWebConnectorsOAuth", "FerroWebConnectorsKit", "FerroWebConnectorsTestSupport"]
         ),
         .testTarget(
             name: "FerroWebConnectorsMobbinTests",
