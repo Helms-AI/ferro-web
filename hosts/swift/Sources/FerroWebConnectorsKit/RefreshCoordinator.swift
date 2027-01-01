@@ -49,7 +49,7 @@ public actor RefreshCoordinator {
 
         let lockURL = lockFileURL
         let task = Task<ZeroizingBuffer, Error> {
-            let fd = try Self.acquireFileLock(at: lockURL)
+            let fd = try await Self.acquireFileLock(at: lockURL)
             defer { Self.releaseFileLock(fd) }
             return try await perform()
         }
@@ -75,17 +75,29 @@ public actor RefreshCoordinator {
         }
     }
 
-    private static func acquireFileLock(at url: URL) throws -> Int32 {
+    private static let lockPatience: TimeInterval = 60
+
+    /// Polls instead of blocking, so a waiting refresh never holds the thread that the lock's owner needs to finish.
+    private static func acquireFileLock(at url: URL) async throws -> Int32 {
         let dir = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let fd = Darwin.open(url.path, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else {
             throw ConnectorKitError.lockFailed("Could not open refresh.lock (\(errno)).")
         }
-        if posixFlock(fd, LOCK_EX) != 0 {
+        let deadline = Date().addingTimeInterval(lockPatience)
+        while posixFlock(fd, LOCK_EX | LOCK_NB) != 0 {
             let code = errno
-            Darwin.close(fd)
-            throw ConnectorKitError.lockFailed("Could not acquire flock on refresh.lock (\(code)).")
+            guard code == EWOULDBLOCK || code == EINTR, Date() < deadline else {
+                Darwin.close(fd)
+                throw ConnectorKitError.lockFailed("Could not acquire flock on refresh.lock (\(code)).")
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(10))
+            } catch {
+                Darwin.close(fd)
+                throw error
+            }
         }
         return fd
     }
