@@ -51,7 +51,7 @@ let account = try await coordinator.signIn(providerID: "mobbin")
 let token = try await coordinator.accessToken(for: AccountHandleID(value: account.accountHandleID))
 ```
 
-Mobbin, Linear, Notion and Jira let an app register itself, so they need no setup. The other OAuth services need an app that you registered with them. Supply those apps through `SignInEnvironment.apps`. This library ships no client ID, client secret or broker address.
+Mobbin, Linear, Notion and Jira let an app register itself, so they need no setup. The other OAuth services need an app that you registered with them. Supply those apps through `SignInEnvironment.apps`, as [docs/oauth-app-config.md](docs/oauth-app-config.md) describes. This library ships no client ID, client secret or broker address.
 
 ## CLI / MCP Surface (`ferro-web-connectors`)
 
