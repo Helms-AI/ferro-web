@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MobbinScreen.pageURL`: the link to credit and open a screen on Mobbin.
 - `FerroWebConnectorsAgent`: the versioned XPC contract `@ferro/web-connectors-agent@1` and its client, for an agent that shares sign-ins between apps. Without an agent, `FallbackConnectorAccess` signs in inside the app.
 - `AccessTokenLease`: lends an app a token for a short time, never past the expiry of the token.
+- `OAuthAppConfigSource` and `ConfiguredOAuthApps`: read registered client IDs, redirect ports and the broker address from an Ed25519-signed config at an address the host app supplies. The last verified config is kept for offline use.
 
 ### Fixed
 - Token requests now escape `+` in form bodies, so a code that contains one is no longer corrupted.
