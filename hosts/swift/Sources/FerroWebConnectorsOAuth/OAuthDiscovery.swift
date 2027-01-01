@@ -94,11 +94,22 @@ public struct DCRResponse: Equatable, Sendable {
     public let clientID: String
     public let clientSecret: String?
     public let tokenEndpointAuthMethod: String
+    /// `nil` when the secret never expires or there is none.
+    public let clientSecretExpiresAt: Date?
 
-    public init(clientID: String, clientSecret: String?, tokenEndpointAuthMethod: String) {
+    public init(clientID: String, clientSecret: String?, tokenEndpointAuthMethod: String, clientSecretExpiresAt: Date? = nil) {
         self.clientID = clientID
         self.clientSecret = clientSecret
         self.tokenEndpointAuthMethod = tokenEndpointAuthMethod
+        self.clientSecretExpiresAt = clientSecretExpiresAt
+    }
+
+    public var tokenEndpointAuth: TokenEndpointAuth {
+        guard tokenEndpointAuthMethod != "none", let clientSecret, !clientSecret.isEmpty else { return .none }
+        return .registeredSecret(RegisteredClientSecret(
+            secret: ZeroizingBuffer(utf8String: clientSecret),
+            placement: RegisteredClientSecret.Placement(rawValue: tokenEndpointAuthMethod) ?? .basicHeader
+        ))
     }
 }
 
@@ -311,9 +322,13 @@ public enum OAuthDiscovery {
     }
 
     public static func encodeDCRRequest(clientName: String, redirectURI: String, applicationType: String = "native") throws -> Data {
+        try encodeDCRRequest(clientName: clientName, redirectURIs: [redirectURI], applicationType: applicationType)
+    }
+
+    public static func encodeDCRRequest(clientName: String, redirectURIs: [String], applicationType: String = "native") throws -> Data {
         let payload: [String: Any] = [
             "client_name": clientName,
-            "redirect_uris": [redirectURI],
+            "redirect_uris": redirectURIs,
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
             "token_endpoint_auth_method": "none",
@@ -331,10 +346,15 @@ public enum OAuthDiscovery {
               let cid = obj["client_id"] as? String, !cid.isEmpty else {
             throw OAuthError.metadataMismatch("DCR response missing client_id.")
         }
+        let secret = obj["client_secret"] as? String
+        // RFC 7591: a server that issues a secret and names no method means `client_secret_basic`.
+        let defaultMethod = secret == nil ? "none" : "client_secret_basic"
+        let expiry = (obj["client_secret_expires_at"] as? Double).flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil }
         return DCRResponse(
             clientID: cid,
-            clientSecret: obj["client_secret"] as? String,
-            tokenEndpointAuthMethod: (obj["token_endpoint_auth_method"] as? String) ?? "none"
+            clientSecret: secret,
+            tokenEndpointAuthMethod: (obj["token_endpoint_auth_method"] as? String) ?? defaultMethod,
+            clientSecretExpiresAt: expiry
         )
     }
 }
