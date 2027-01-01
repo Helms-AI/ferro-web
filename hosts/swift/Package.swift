@@ -9,6 +9,7 @@ let package = Package(
     products: [
         .library(name: "FerroWebConnectorsKit", targets: ["FerroWebConnectorsKit"]),
         .library(name: "FerroWebConnectorsOAuth", targets: ["FerroWebConnectorsOAuth"]),
+        .library(name: "FerroWebConnectorsAgent", targets: ["FerroWebConnectorsAgent"]),
         .library(name: "FerroWebConnectorsMCP", targets: ["FerroWebConnectorsMCP"]),
         .library(name: "FerroWebConnectorsMobbin", targets: ["FerroWebConnectorsMobbin"]),
         .library(name: "FerroWebConnectorsUI", targets: ["FerroWebConnectorsUI"]),
@@ -20,6 +21,10 @@ let package = Package(
         .target(
             name: "FerroWebConnectorsOAuth",
             dependencies: ["FerroWebConnectorsKit"]
+        ),
+        .target(
+            name: "FerroWebConnectorsAgent",
+            dependencies: ["FerroWebConnectorsKit", "FerroWebConnectorsOAuth"]
         ),
         .target(
             name: "FerroWebConnectorsMCP",
@@ -49,6 +54,10 @@ let package = Package(
         .testTarget(
             name: "FerroWebConnectorsOAuthTests",
             dependencies: ["FerroWebConnectorsOAuth", "FerroWebConnectorsKit", "FerroWebConnectorsTestSupport"]
+        ),
+        .testTarget(
+            name: "FerroWebConnectorsAgentTests",
+            dependencies: ["FerroWebConnectorsAgent", "FerroWebConnectorsOAuth", "FerroWebConnectorsKit", "FerroWebConnectorsTestSupport"]
         ),
         .testTarget(
             name: "FerroWebConnectorsMCPTests",
