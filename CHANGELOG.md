@@ -5,7 +5,7 @@ All notable changes to `Helms-AI/ferro-web` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-31
 
 ### Added
 - `HTTPTransport`: one replaceable network seam for the sign-in engine. The live transport keeps no cookies and never forwards a code, token or secret to a redirect target.

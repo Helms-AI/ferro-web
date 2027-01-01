@@ -3,7 +3,7 @@
 Package {
     name: "web.framework.sync.sql"
     src: "."
-    version: "0.2.0"
+    version: "0.3.0"
     caps: []
     deps: [
         Dep { name: "web.framework.sync" }

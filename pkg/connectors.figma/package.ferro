@@ -2,7 +2,7 @@
 Package {
     name: "web.connectors.figma"
     src: "."
-    version: "0.2.0"
+    version: "0.3.0"
     caps: []
     deps: [
         Dep { name: "web.connectors" }
