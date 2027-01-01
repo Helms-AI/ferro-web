@@ -97,6 +97,8 @@ public struct ProviderSpec: Identifiable, Equatable, Codable, Sendable {
     public let supportsDeviceFlow: Bool
     public let supportsWorkloadIdentity: Bool
     public let blockedByPolicy: Bool
+    /// `nil` for older or custom entries that do not declare one.
+    public let signIn: SignInMethod?
     public var sourceLayer: RegistryLayer?
 
     public init(
@@ -115,6 +117,7 @@ public struct ProviderSpec: Identifiable, Equatable, Codable, Sendable {
         supportsDeviceFlow: Bool = false,
         supportsWorkloadIdentity: Bool = false,
         blockedByPolicy: Bool = false,
+        signIn: SignInMethod? = nil,
         sourceLayer: RegistryLayer? = nil
     ) {
         self.id = id
@@ -132,6 +135,7 @@ public struct ProviderSpec: Identifiable, Equatable, Codable, Sendable {
         self.supportsDeviceFlow = supportsDeviceFlow
         self.supportsWorkloadIdentity = supportsWorkloadIdentity
         self.blockedByPolicy = blockedByPolicy
+        self.signIn = signIn
         self.sourceLayer = sourceLayer
     }
 
@@ -163,6 +167,7 @@ public struct ProviderSpec: Identifiable, Equatable, Codable, Sendable {
         case supportsDeviceFlow = "supports_device_flow"
         case supportsWorkloadIdentity = "supports_workload_identity"
         case blockedByPolicy = "blocked_by_policy"
+        case signIn = "sign_in"
     }
 
     public init(from decoder: Decoder) throws {
@@ -182,6 +187,7 @@ public struct ProviderSpec: Identifiable, Equatable, Codable, Sendable {
         self.supportsDeviceFlow = (try? c.decode(Bool.self, forKey: .supportsDeviceFlow)) ?? false
         self.supportsWorkloadIdentity = (try? c.decode(Bool.self, forKey: .supportsWorkloadIdentity)) ?? false
         self.blockedByPolicy = (try? c.decode(Bool.self, forKey: .blockedByPolicy)) ?? false
+        self.signIn = try c.decodeIfPresent(SignInMethod.self, forKey: .signIn)
         self.sourceLayer = nil
     }
 }

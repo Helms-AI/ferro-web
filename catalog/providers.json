@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "0.1.0",
+  "catalog_version": "0.2.0",
   "keychain_service": "ai.ferro.web.connectors",
   "signature": {
     "algorithm": "ed25519",
@@ -18,11 +18,16 @@
       "issuer": "https://mobbin.com",
       "authorize_url": "",
       "token_url": "",
-      "scopes": ["read:screens", "read:flows", "read:collections"],
+      "scopes": ["openid"],
       "mcp_match_hints": ["mobbin"],
-      "callback_ports": [],
+      "callback_ports": [47821, 47822, 47823],
       "supports_device_flow": false,
-      "supports_workload_identity": false
+      "supports_workload_identity": false,
+      "sign_in": {
+        "kind": "mcp_authorization",
+        "server_url": "https://api.mobbin.com/mcp",
+        "scopes": ["openid"]
+      }
     },
     {
       "id": "figma",
@@ -33,11 +38,18 @@
       "issuer": "https://www.figma.com",
       "authorize_url": "https://www.figma.com/oauth",
       "token_url": "https://api.figma.com/v1/oauth/token",
-      "scopes": ["file_content:read", "file_variables:read"],
+      "scopes": ["file_content:read"],
       "mcp_match_hints": ["figma"],
-      "callback_ports": [],
+      "callback_ports": [47821, 47822, 47823],
       "supports_device_flow": false,
-      "supports_workload_identity": false
+      "supports_workload_identity": false,
+      "sign_in": {
+        "kind": "brokered_client",
+        "authorize_url": "https://www.figma.com/oauth",
+        "token_url": "https://api.figma.com/v1/oauth/token",
+        "scopes": ["file_content:read"],
+        "redirect": { "policy": "loopback_fixed_ports", "ports": [47821, 47822, 47823] }
+      }
     },
     {
       "id": "claude-design",
@@ -52,7 +64,11 @@
       "mcp_match_hints": ["claude", "anthropic"],
       "callback_ports": [],
       "supports_device_flow": false,
-      "supports_workload_identity": false
+      "supports_workload_identity": false,
+      "sign_in": {
+        "kind": "delegated_cli",
+        "tool": "claude"
+      }
     },
     {
       "id": "github",
@@ -68,7 +84,14 @@
       "mcp_match_hints": ["github"],
       "callback_ports": [],
       "supports_device_flow": true,
-      "supports_workload_identity": true
+      "supports_workload_identity": true,
+      "sign_in": {
+        "kind": "brokered_client",
+        "authorize_url": "https://github.com/login/oauth/authorize",
+        "token_url": "https://github.com/login/oauth/access_token",
+        "scopes": ["read:user", "repo"],
+        "redirect": { "policy": "loopback_any_port" }
+      }
     },
     {
       "id": "linear",
@@ -81,9 +104,14 @@
       "token_url": "https://api.linear.app/oauth/token",
       "scopes": ["read"],
       "mcp_match_hints": ["linear"],
-      "callback_ports": [],
+      "callback_ports": [47821, 47822, 47823],
       "supports_device_flow": false,
-      "supports_workload_identity": false
+      "supports_workload_identity": false,
+      "sign_in": {
+        "kind": "mcp_authorization",
+        "server_url": "https://mcp.linear.app/mcp",
+        "scopes": ["read"]
+      }
     },
     {
       "id": "jira",
@@ -94,11 +122,16 @@
       "issuer": "https://auth.atlassian.com",
       "authorize_url": "https://auth.atlassian.com/authorize",
       "token_url": "https://auth.atlassian.com/oauth/token",
-      "scopes": ["read:jira-work", "offline_access"],
+      "scopes": ["offline_access", "read:me", "read:account", "read:jira:agent-interface", "search:jira:agent-interface"],
       "mcp_match_hints": ["jira", "atlassian"],
-      "callback_ports": [],
+      "callback_ports": [47821, 47822, 47823],
       "supports_device_flow": false,
-      "supports_workload_identity": false
+      "supports_workload_identity": false,
+      "sign_in": {
+        "kind": "mcp_authorization",
+        "server_url": "https://mcp.atlassian.com/v2/mcp",
+        "scopes": ["offline_access", "read:me", "read:account", "read:jira:agent-interface", "search:jira:agent-interface"]
+      }
     },
     {
       "id": "notion",
@@ -109,11 +142,16 @@
       "issuer": "https://api.notion.com",
       "authorize_url": "https://api.notion.com/v1/oauth/authorize",
       "token_url": "https://api.notion.com/v1/oauth/token",
-      "scopes": ["read"],
+      "scopes": [],
       "mcp_match_hints": ["notion"],
-      "callback_ports": [],
+      "callback_ports": [47821, 47822, 47823],
       "supports_device_flow": false,
-      "supports_workload_identity": false
+      "supports_workload_identity": false,
+      "sign_in": {
+        "kind": "mcp_authorization",
+        "server_url": "https://mcp.notion.com/mcp",
+        "scopes": []
+      }
     },
     {
       "id": "canva",
@@ -124,11 +162,18 @@
       "issuer": "https://www.canva.com",
       "authorize_url": "https://www.canva.com/api/oauth/authorize",
       "token_url": "https://api.canva.com/rest/v1/oauth/token",
-      "scopes": ["design:meta:read", "asset:read"],
+      "scopes": ["design:meta:read", "asset:read", "profile:read"],
       "mcp_match_hints": ["canva"],
-      "callback_ports": [],
+      "callback_ports": [47821, 47822, 47823],
       "supports_device_flow": false,
-      "supports_workload_identity": false
+      "supports_workload_identity": false,
+      "sign_in": {
+        "kind": "brokered_client",
+        "authorize_url": "https://www.canva.com/api/oauth/authorize",
+        "token_url": "https://api.canva.com/rest/v1/oauth/token",
+        "scopes": ["design:meta:read", "asset:read", "profile:read"],
+        "redirect": { "policy": "loopback_fixed_ports", "ports": [47821, 47822, 47823] }
+      }
     },
     {
       "id": "google-drive",
@@ -139,11 +184,22 @@
       "issuer": "https://accounts.google.com",
       "authorize_url": "https://accounts.google.com/o/oauth2/v2/auth",
       "token_url": "https://oauth2.googleapis.com/token",
-      "scopes": ["https://www.googleapis.com/auth/drive.file"],
+      "scopes": ["https://www.googleapis.com/auth/drive.file", "openid", "email"],
       "mcp_match_hints": ["gdrive", "google-drive"],
       "callback_ports": [],
       "supports_device_flow": true,
-      "supports_workload_identity": true
+      "supports_workload_identity": true,
+      "sign_in": {
+        "kind": "public_client",
+        "authorize_url": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token_url": "https://oauth2.googleapis.com/token",
+        "revocation_url": "https://oauth2.googleapis.com/revoke",
+        "scopes": ["https://www.googleapis.com/auth/drive.file", "openid", "email"],
+        "authorize_parameters": [
+          { "name": "access_type", "value": "offline" }
+        ],
+        "redirect": { "policy": "loopback_any_port" }
+      }
     },
     {
       "id": "dropbox",
@@ -154,11 +210,21 @@
       "issuer": "https://www.dropbox.com",
       "authorize_url": "https://www.dropbox.com/oauth2/authorize",
       "token_url": "https://api.dropboxapi.com/oauth2/token",
-      "scopes": ["files.metadata.read", "files.content.read", "files.content.write"],
+      "scopes": ["files.metadata.read", "files.content.read", "files.content.write", "account_info.read"],
       "mcp_match_hints": ["dropbox"],
-      "callback_ports": [],
+      "callback_ports": [47821, 47822, 47823],
       "supports_device_flow": false,
-      "supports_workload_identity": false
+      "supports_workload_identity": false,
+      "sign_in": {
+        "kind": "public_client",
+        "authorize_url": "https://www.dropbox.com/oauth2/authorize",
+        "token_url": "https://api.dropboxapi.com/oauth2/token",
+        "scopes": ["files.metadata.read", "files.content.read", "files.content.write", "account_info.read"],
+        "authorize_parameters": [
+          { "name": "token_access_type", "value": "offline" }
+        ],
+        "redirect": { "policy": "loopback_fixed_ports", "ports": [47821, 47822, 47823] }
+      }
     },
     {
       "id": "onedrive",
@@ -169,11 +235,18 @@
       "issuer": "https://login.microsoftonline.com/common/v2.0",
       "authorize_url": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
       "token_url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-      "scopes": ["Files.ReadWrite.AppFolder", "offline_access"],
+      "scopes": ["Files.ReadWrite.AppFolder", "offline_access", "User.Read"],
       "mcp_match_hints": ["onedrive", "microsoft"],
       "callback_ports": [],
       "supports_device_flow": true,
-      "supports_workload_identity": true
+      "supports_workload_identity": true,
+      "sign_in": {
+        "kind": "public_client",
+        "authorize_url": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+        "token_url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+        "scopes": ["Files.ReadWrite.AppFolder", "offline_access", "User.Read"],
+        "redirect": { "policy": "loopback_any_port" }
+      }
     },
     {
       "id": "s3",
@@ -188,7 +261,16 @@
       "mcp_match_hints": ["s3", "r2", "minio"],
       "callback_ports": [],
       "supports_device_flow": false,
-      "supports_workload_identity": true
+      "supports_workload_identity": true,
+      "sign_in": {
+        "kind": "access_key",
+        "fields": [
+          { "id": "endpoint", "label": "Endpoint URL", "is_secret": false },
+          { "id": "region", "label": "Region", "is_secret": false },
+          { "id": "access_key_id", "label": "Access key ID", "is_secret": false },
+          { "id": "secret_access_key", "label": "Secret access key", "is_secret": true }
+        ]
+      }
     }
   ]
 }

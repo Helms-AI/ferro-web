@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RegistrarChain`: finds a client ID without asking the person, by trying a registered app, then a client metadata document, then self-registration. Registrations are kept in Keychain and reused.
 - `OAuthAppDirectory`: the host app supplies registered OAuth apps. This library ships no client ID and no broker URL.
 - `SignInFailure`: one named case, stable code and plain message for each way a sign-in can fail.
+- Catalog key `sign_in`: every one of the 12 services now declares its sign-in method, endpoints, scopes and redirect policy. An unknown or incomplete method is treated as "not offered".
+- `EmbeddedProviderCatalog`: the catalog compiled into the Swift library, checked against `catalog/providers.json` by a test.
 
 ### Fixed
 - Token requests now escape `+` in form bodies, so a code that contains one is no longer corrupted.
