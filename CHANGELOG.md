@@ -5,6 +5,16 @@ All notable changes to `Helms-AI/ferro-web` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `HTTPTransport`: one replaceable network seam for the sign-in engine. The live transport keeps no cookies and never forwards a code, token or secret to a redirect target.
+- `StoredGrant` and `GrantVault`: one Keychain item per account holds both tokens, their expiry and the endpoints needed to renew or revoke them.
+
+### Fixed
+- Token requests now escape `+` in form bodies, so a code that contains one is no longer corrupted.
+- `SecretRedactor` masks tokens inside JSON bodies, and `dump` no longer prints the bytes of a `ZeroizingBuffer`.
+
 ## [0.2.0] - 2026-12-31
 
 - Wave 6 unified web framework (`framework.*`: sync, UI, runtime, SSR/SSG/Islands/Live/SPA, auth, http, dev, build).

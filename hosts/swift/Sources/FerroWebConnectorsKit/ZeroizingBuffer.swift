@@ -77,3 +77,10 @@ public final class ZeroizingBuffer: CustomStringConvertible, CustomDebugStringCo
         description
     }
 }
+
+extension ZeroizingBuffer: CustomReflectable {
+    /// Hides the backing bytes from `dump` and other reflection-based printing.
+    public var customMirror: Mirror {
+        Mirror(self, children: EmptyCollection<Mirror.Child>())
+    }
+}
