@@ -1,0 +1,6 @@
+[
+  { "title": "Start", "pages": ["install", "first-sign-in", "services"] },
+  { "title": "Set it up", "pages": ["registered-apps", "broker", "screen"] },
+  { "title": "Use the sign-in", "pages": ["call-tools", "tokens", "sign-out"] },
+  { "title": "Look things up", "pages": ["errors", "storage", "command-line", "limits"] }
+]
