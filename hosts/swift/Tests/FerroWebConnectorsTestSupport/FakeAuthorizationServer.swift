@@ -45,6 +45,8 @@ public final class FakeAuthorizationServer: HTTPTransport, @unchecked Sendable {
         lock.withLock { change(&settings) }
     }
 
+    public var isOffline: Bool { lock.withLock { settings.isOffline } }
+
     public var requests: [URLRequest] { lock.withLock { log } }
 
     public func requests(to path: String) -> [URLRequest] {

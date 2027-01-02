@@ -34,6 +34,7 @@ Strict Swift 6 concurrency (`swift-tools-version: 6.0`):
 - `FerroWebConnectorsOAuth` — RFC 9728/8414/7591/7636/8252 engine & hardened loopback server (CSP-locked, single-use)
 - `FerroWebConnectorsMCP` — MCP client over Streamable HTTP that signs each request, renews a rejected token once and reopens an ended session
 - `FerroWebConnectorsAgent` — Versioned XPC contract (`@ferro/web-connectors-agent@1`) and client for an optional agent that shares sign-ins between apps, with a fallback to signing in inside the app
+- `FerroWebAccounts` — Sign-in to the app itself, with a saved profile that works offline, sign-out and account deletion. The host app names the account service
 - `FerroWebConnectorsMobbin` — Typed Mobbin client; `MCPMobbinTransport` searches through Mobbin's MCP server
 - `FerroWebConnectorsUI` — `ConnectorsManagerView`, `+ Add OAuth / MCP Service` wizard with `.well-known` discovery, `AccountSwitcher`, `MobbinReferenceBrowserView`
 

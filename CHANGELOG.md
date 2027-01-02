@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `FerroWebAccounts` with `AccountClient`: signs a person in to the app itself, through an account service that the host app names. Tokens stay in Keychain. An outage keeps the person signed in, and only a clear answer from the service signs them out. A person can sign out or delete the account.
+
 ## [0.4.0] - 2027-01-02
 
 - This library is checked, tested and released with `ferro-kit` and the shared pipeline, like every other Ferro repository.
