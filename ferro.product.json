@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "profile": "lib",
+  "name": "Ferro Web",
+  "slug": "ferro-web",
+  "version_files": [
+    "pkg/connectors.figma/package.ferro",
+    "pkg/connectors.mcp/package.ferro",
+    "pkg/connectors.mobbin/package.ferro",
+    "pkg/connectors.oauth/package.ferro",
+    "pkg/connectors/package.ferro",
+    "pkg/connectors/version.ferro",
+    "pkg/framework.auth/package.ferro",
+    "pkg/framework.build/package.ferro",
+    "pkg/framework.dev/package.ferro",
+    "pkg/framework.http/package.ferro",
+    "pkg/framework.runtime/package.ferro",
+    "pkg/framework.slots/package.ferro",
+    "pkg/framework.sync.sql/package.ferro",
+    "pkg/framework.sync/package.ferro",
+    "pkg/framework.ui/package.ferro",
+    "pkg/framework/package.ferro"
+  ],
+  "pure_ferro": ["pkg"],
+  "tests": [
+    ["ferro", "check", "."],
+    ["ferro", "test", "."],
+    ["swift", "test", "--package-path", "hosts/swift"]
+  ]
+}
