@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-02
+
 - This library is checked, tested and released with `ferro-kit` and the shared pipeline, like every other Ferro repository.
 
 ## [0.3.0] - 2026-12-31

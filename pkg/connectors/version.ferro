@@ -2,7 +2,7 @@
 // Export string constants via functions for cross-namespace safety.
 namespace web.connectors;
 
-pub fn ferro_web_version() -> str { "0.3.0" }
+pub fn ferro_web_version() -> str { "0.4.0" }
 pub fn ferro_web_name() -> str { "ferro-web" }
 pub fn connectors_cli_name() -> str { "ferro-web-connectors" }
 pub fn connectors_broker_name() -> str { "ferro-connectord" }
@@ -18,7 +18,7 @@ pub fn config_rel_dir() -> str { ".config/ferro/web/connectors" }
 pub fn cache_rel_dir() -> str { ".cache/ferro/web/connectors" }
 
 test "version_and_contract_ids" {
-    assert ferro_web_version() == "0.3.0"
+    assert ferro_web_version() == "0.4.0"
     assert web_connectors_contract_id() == "@ferro/web-connectors@1"
     assert web_connectors_oauth_contract_id() == "@ferro/web-connectors-oauth@1"
     assert web_connectors_mcp_contract_id() == "@ferro/web-connectors-mcp@1"
